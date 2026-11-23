@@ -1,0 +1,321 @@
+:root {
+  --brand-color: @brand-color;
+  --brand-color-dark: @brand-color-dark;
+  --success-color: @success-color;
+  --warning-color: @warning-color;
+  --danger-color: @danger-color;
+  --cyan-color: @cyan-color;
+
+  --bg-body: #f4f6fa;
+  --bg-card: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-soft: #f8fafc;
+  --bg-hover: #f4f6fb;
+
+  --text-primary: #172033;
+  --text-secondary: #64748b;
+  --text-tertiary: #94a3b8;
+
+  --border-color: #e9edf4;
+  --border-strong: #dce3ed;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 12px 32px -22px rgba(15, 23, 42, 0.22);
+  --shadow-popover: 0 18px 48px -18px rgba(15, 23, 42, 0.25);
+
+  --sidebar-bg: #0d1526;
+  --sidebar-bg-soft: #131e33;
+  --sidebar-text: #94a3b8;
+  --sidebar-text-active: #ffffff;
+  --sidebar-border: rgba(148, 163, 184, 0.1);
+
+  --header-bg: rgba(255, 255, 255, 0.86);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.35);
+}
+
+[data-theme='dark'] {
+  --bg-body: #070d19;
+  --bg-card: #0f1828;
+  --bg-elevated: #142033;
+  --bg-soft: #0b1423;
+  --bg-hover: #162238;
+
+  --text-primary: #e7edf7;
+  --text-secondary: #94a3b8;
+  --text-tertiary: #64748b;
+
+  --border-color: #1e2b40;
+  --border-strong: #2a3a55;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.16), 0 16px 36px -24px rgba(0, 0, 0, 0.65);
+  --shadow-popover: 0 18px 48px -18px rgba(0, 0, 0, 0.7);
+
+  --sidebar-bg: #080f1d;
+  --sidebar-bg-soft: #0e192b;
+  --sidebar-text: #8293ad;
+  --sidebar-border: rgba(148, 163, 184, 0.09);
+
+  --header-bg: rgba(9, 16, 30, 0.84);
+  --scrollbar-thumb: rgba(100, 116, 139, 0.45);
+
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+  height: 100%;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  color: var(--text-primary);
+  background: var(--bg-body);
+  font-family: @font-family;
+  font-size: 14px;
+  line-height: 1.5715;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--brand-color);
+  text-decoration: none;
+}
+
+button {
+  font-family: inherit;
+}
+
+::selection {
+  color: #fff;
+  background: var(--brand-color);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#nprogress .bar {
+  height: 3px !important;
+  background: var(--brand-color) !important;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--brand-color) 60%, transparent);
+}
+
+#nprogress .peg {
+  box-shadow: 0 0 10px var(--brand-color), 0 0 5px var(--brand-color) !important;
+}
+
+#nprogress .spinner {
+  display: none;
+}
+
+.page-container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  animation: page-enter 0.28s ease both;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+
+  .page-heading__title {
+    color: var(--text-primary);
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    line-height: 1.35;
+  }
+
+  .page-heading__desc {
+    margin-top: 4px;
+    color: var(--text-secondary);
+    font-size: 13px;
+  }
+}
+
+.surface-card {
+  .card-surface();
+}
+
+.text-muted {
+  color: var(--text-secondary);
+}
+
+.text-tertiary {
+  color: var(--text-tertiary);
+}
+
+.flex-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.flex-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.text-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mono-number {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+.ant-card {
+  border-radius: @radius-lg;
+}
+
+.ant-card .ant-card-head {
+  min-height: 56px;
+  padding: 0 20px;
+  border-bottom-color: var(--border-color);
+  color: var(--text-primary);
+}
+
+.ant-card .ant-card-head-title {
+  font-weight: 600;
+}
+
+.ant-card .ant-card-body {
+  padding: 20px;
+}
+
+.ant-table-wrapper .ant-table {
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  background: var(--bg-soft);
+  border-bottom-color: var(--border-color);
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  border-bottom-color: var(--border-color);
+}
+
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td {
+  background: var(--bg-hover);
+}
+
+.ant-table-wrapper .ant-table-pagination.ant-pagination {
+  margin: 18px 0 0;
+}
+
+.ant-btn {
+  border-radius: 8px;
+  box-shadow: none;
+  font-weight: 500;
+}
+
+.ant-btn-primary {
+  box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--brand-color) 70%, transparent);
+}
+
+.ant-input,
+.ant-input-affix-wrapper,
+.ant-select-selector,
+.ant-picker,
+.ant-input-number {
+  border-radius: 8px !important;
+}
+
+.ant-tag {
+  border-radius: 6px;
+  font-weight: 500;
+}
+
+.ant-modal .ant-modal-content,
+.ant-drawer .ant-drawer-content {
+  border-radius: @radius-lg;
+}
+
+.ant-dropdown .ant-dropdown-menu {
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-popover);
+}
+
+.fade-slide-enter-active,
+.fade-slide-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.fade-slide-enter-from,
+.fade-slide-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+@media (max-width: 768px) {
+  .page-container {
+    gap: 12px;
+  }
+
+  .page-heading .page-heading__title {
+    font-size: 19px;
+  }
+
+  .ant-card .ant-card-body {
+    padding: 16px;
+  }
+}

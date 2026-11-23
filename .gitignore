@@ -1,0 +1,16 @@
+node_modules
+dist
+dist-ssr
+.npm-cache
+*.local
+.DS_Store
+coverage
+*.log
+.idea
+.vscode/*
+!.vscode/extensions.json
+
+.tmp
+
+server/.env
+server/node_modules
