@@ -76,7 +76,7 @@ router.get(
       `SELECT rp.role_id, p.code
          FROM role_permissions rp
          JOIN permissions p ON p.id = rp.permission_id
-        WHERE p.code NOT IN ('system', 'business', 'monitor')
+        WHERE p.code NOT IN ('system', 'business', 'monitor', 'agent')
         ORDER BY p.sort ASC, p.id ASC`,
     )
 

@@ -16,6 +16,17 @@ export const routes: RouteRecordRaw[] = [
     redirect: '/business/orders',
     children: [
       {
+        path: 'agent',
+        name: 'AgentAssistant',
+        component: () => import('@/views/agent/index.vue'),
+        meta: {
+          title: '智能助手',
+          icon: 'robot',
+          keepAlive: true,
+          permission: 'agent:use',
+        },
+      },
+      {
         path: 'system',
         name: 'SystemGroup',
         component: () => import('@/layouts/RouteView.vue'),

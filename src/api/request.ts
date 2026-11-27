@@ -72,7 +72,8 @@ httpService.interceptors.response.use(
   (error: AxiosError<ApiResponse>) => {
     const status = error.response?.status
     const statusCode = status ?? 0
-    const serverMessage = error.response?.data?.message
+    const responseBody = error.response?.data as (ApiResponse & { detail?: string }) | undefined
+    const serverMessage = responseBody?.message || responseBody?.detail
     const isCancelled = error.code === 'ERR_CANCELED'
 
     if (isCancelled) {

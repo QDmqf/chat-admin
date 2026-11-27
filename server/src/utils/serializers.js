@@ -166,6 +166,27 @@ export function toOperationLogRecord(row) {
     ip: row.ip,
     duration: Number(row.duration),
     status: row.status,
+    message: row.message || '',
+    traceId: row.trace_id || '',
+    errorStack: row.error_stack || '',
+    createdAt: formatDateTime(row.created_at),
+  }
+}
+
+export function toErrorLogRecord(row) {
+  return {
+    id: Number(row.id),
+    traceId: row.trace_id || '',
+    userId: row.user_id == null ? null : Number(row.user_id),
+    username: row.username || '',
+    method: row.method,
+    path: row.path,
+    statusCode: Number(row.status_code),
+    businessCode: row.business_code == null ? null : Number(row.business_code),
+    message: row.message || '',
+    errorStack: row.error_stack || '',
+    requestBody: row.request_body || '',
+    ip: row.ip || '',
     createdAt: formatDateTime(row.created_at),
   }
 }

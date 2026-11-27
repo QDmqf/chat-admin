@@ -182,13 +182,43 @@ CREATE TABLE operation_logs (
   duration         INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '耗时，毫秒',
   status           ENUM('success', 'failed') NOT NULL DEFAULT 'success',
   message          VARCHAR(255) NOT NULL DEFAULT '',
+  trace_id         VARCHAR(64) NULL COMMENT '前后端链路追踪 ID',
+  error_stack      TEXT NULL COMMENT '失败操作的异常堆栈，供智能诊断使用',
   created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_operation_logs_operator (operator),
   KEY idx_operation_logs_module (module),
   KEY idx_operation_logs_status (status),
+  KEY idx_operation_logs_trace (trace_id),
   KEY idx_operation_logs_created (created_at),
   CONSTRAINT fk_operation_logs_user
     FOREIGN KEY (operator_user_id) REFERENCES users (id)
     ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE = InnoDB COMMENT = '操作审计日志表';
+
+-- =========================================================
+-- 10. API 异常日志
+-- =========================================================
+CREATE TABLE error_logs (
+  id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  trace_id      VARCHAR(64) NOT NULL DEFAULT '' COMMENT '请求链路 ID',
+  user_id       INT UNSIGNED NULL,
+  username      VARCHAR(50) NOT NULL DEFAULT '' COMMENT '登录账号，匿名请求可为空',
+  method        VARCHAR(10) NOT NULL,
+  path          VARCHAR(255) NOT NULL,
+  status_code   INT NOT NULL COMMENT 'HTTP 状态码',
+  business_code INT NULL COMMENT '兼容历史响应中的业务 code',
+  message       VARCHAR(255) NOT NULL DEFAULT '',
+  error_stack   TEXT NULL,
+  request_body  TEXT NULL COMMENT '脱敏后的请求体，敏感字段会被抹除',
+  ip            VARCHAR(45) NOT NULL DEFAULT '',
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_error_logs_trace (trace_id),
+  KEY idx_error_logs_user (user_id, created_at),
+  KEY idx_error_logs_path (path),
+  KEY idx_error_logs_created (created_at),
+  CONSTRAINT fk_error_logs_user
+    FOREIGN KEY (user_id) REFERENCES users (id)
+    ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE = InnoDB COMMENT = 'API 异常日志表，供智能助手只读诊断';

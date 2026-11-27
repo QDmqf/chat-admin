@@ -13,8 +13,9 @@ export function audit(module, action) {
       pool
         .query(
           `INSERT INTO operation_logs
-             (operator_user_id, operator, module, action, method, path, ip, duration, status, message)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (operator_user_id, operator, module, action, method, path, ip, duration,
+              status, message, trace_id, error_stack)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             req.user.id,
             req.user.name,
@@ -26,6 +27,8 @@ export function audit(module, action) {
             duration,
             success ? 'success' : 'failed',
             success ? '' : res.locals.errorMessage || '操作失败',
+            req.traceId || '',
+            success ? null : res.locals.errorStack || null,
           ],
         )
         .catch((error) => {

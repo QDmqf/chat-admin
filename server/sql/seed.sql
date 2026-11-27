@@ -27,7 +27,8 @@ INSERT INTO permissions (id, parent_id, code, title, sort) VALUES
   (1,  NULL, 'system',     '系统管理', 1),
   (8,  NULL, 'business',   '业务管理', 2),
   (14, NULL, 'monitor',    '系统监控', 3),
-  (17, NULL, 'profile:view', '个人中心', 4);
+  (17, NULL, 'profile:view', '个人中心', 4),
+  (18, NULL, 'agent',      '智能助手', 5);
 
 INSERT INTO permissions (id, parent_id, code, title, sort) VALUES
   (2,  1,  'system:user:list',       '用户管理', 1),
@@ -39,7 +40,8 @@ INSERT INTO permissions (id, parent_id, code, title, sort) VALUES
   (12, 8,  'business:order:delete',  '删除订单', 4),
   (13, 8,  'business:order:export',  '导出订单', 5),
   (15, 14, 'monitor:log:list',       '日志查看', 1),
-  (16, 14, 'monitor:log:export',     '导出日志', 2);
+  (16, 14, 'monitor:log:export',     '导出日志', 2),
+  (19, 18, 'agent:use',              '智能助手', 1);
 
 INSERT INTO permissions (id, parent_id, code, title, sort) VALUES
   (3, 2, 'system:user:add',    '新增用户', 1),
@@ -50,11 +52,11 @@ INSERT INTO permissions (id, parent_id, code, title, sort) VALUES
 INSERT INTO role_permissions (role_id, permission_id) VALUES
   (1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (1, 7),
   (1, 9), (1, 10), (1, 11), (1, 12), (1, 13),
-  (1, 15), (1, 16), (1, 17);
+  (1, 15), (1, 16), (1, 17), (1, 19);
 
--- 运营管理员：订单全部权限 + 日志查看 + 个人中心
+-- 运营管理员：订单全部权限 + 日志查看 + 个人中心 + 智能助手
 INSERT INTO role_permissions (role_id, permission_id) VALUES
-  (2, 9), (2, 10), (2, 11), (2, 12), (2, 13), (2, 15), (2, 17);
+  (2, 9), (2, 10), (2, 11), (2, 12), (2, 13), (2, 15), (2, 17), (2, 19);
 
 -- 客服主管：用户查询 + 个人中心
 INSERT INTO role_permissions (role_id, permission_id) VALUES
@@ -74,7 +76,8 @@ INSERT INTO menus
 VALUES
   (1, NULL, '系统管理', 'System', '/system', 'setting', 'directory', '', 1, 'active'),
   (2, NULL, '业务管理', 'Business', '/business', 'shopping', 'directory', '', 2, 'active'),
-  (3, NULL, '系统监控', 'Monitor', '/monitor', 'monitor', 'directory', '', 3, 'active');
+  (3, NULL, '系统监控', 'Monitor', '/monitor', 'monitor', 'directory', '', 3, 'active'),
+  (4, NULL, '智能助手', 'Agent', '/agent', 'robot', 'menu', 'agent:use', 4, 'active');
 
 -- 再插入子菜单
 INSERT INTO menus

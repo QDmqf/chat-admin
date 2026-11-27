@@ -66,6 +66,17 @@ router.get(
 )
 
 router.get(
+  '/:id',
+  requirePermission('business:order:list'),
+  asyncHandler(async (req, res) => {
+    const id = parseId(req.params.id, '订单 ID')
+    const order = await getOrderById(id)
+    if (!order) throw new HttpError(404, '订单不存在')
+    ok(res, toOrderRecord(order))
+  }),
+)
+
+router.get(
   '/',
   requirePermission('business:order:list'),
   asyncHandler(async (req, res) => {

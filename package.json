@@ -14,7 +14,10 @@
     "server:dev": "npm --prefix server run dev",
     "server:start": "npm --prefix server run start",
     "server:db:init": "npm --prefix server run db:init",
-    "server:db:reset": "npm --prefix server run db:reset"
+    "server:db:reset": "npm --prefix server run db:reset",
+    "agent:dev": "agent-service/.venv/bin/python -m uvicorn app.main:app --app-dir agent-service --reload --port 8000",
+    "agent:start": "agent-service/.venv/bin/python -m uvicorn app.main:app --app-dir agent-service --port 8000",
+    "agent:db:clear": "agent-service/.venv/bin/python agent-service/scripts/clear-data.py"
   },
   "dependencies": {
     "@ant-design/icons-vue": "^7.0.1",

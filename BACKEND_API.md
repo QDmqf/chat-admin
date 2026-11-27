@@ -2,7 +2,7 @@
 
 > 适用前端：ChatAdmin（Vue 3 + Ant Design Vue + Pinia）  
 > 目标技术栈：**Node.js + Express + MySQL 8**  
-> 文档更新时间：2026-11-22  
+> 文档更新时间：2026-11-27
 > 前端 API Base URL：`/api`
 
 本文档以当前前端代码、TypeScript 类型和 Mock 行为为唯一依据，梳理了前端实际调用的全部接口、字段和业务规则。对应后端实现已落地在 `server/` 目录（Express + MySQL 8），前端默认通过 `/api` 代理连接该服务。
@@ -18,6 +18,7 @@
 - 系统管理：用户管理、角色管理、菜单管理
 - 业务管理：订单管理（增删改查）
 - 系统监控：登录日志、操作日志
+- 智能助手：FastAPI 服务提供的日志诊断、业务查询、GitHub 代码检索与写操作预览/确认
 - 个人中心
 
 已移除、**不需要开发**的模块：
@@ -301,16 +302,19 @@ monitor                         系统监控（分组）
 └── monitor:log:export          导出日志（前端本地导出预留）
 
 profile:view                    个人中心
+
+agent                           智能助手（分组）
+└── agent:use                   使用智能助手（代码检索、会话与工具）
 ```
 
-`system`、`business`、`monitor` 只是分组节点，不写入 `role_permissions`；其余为可分配权限。
+`system`、`business`、`monitor`、`agent` 只是分组节点，不写入 `role_permissions`；其余为可分配权限。
 
 默认角色权限建议：
 
 | 角色 | code | 默认权限 |
 | --- | --- | --- |
 | 超级管理员 | admin | 全部权限，接口层使用 `*:*:*` |
-| 运营管理员 | operator | 订单全部权限、日志查看、个人中心 |
+| 运营管理员 | operator | 订单全部权限、日志查看、智能助手、个人中心 |
 | 客服主管 | service | 用户查询、个人中心 |
 | 财务专员 | finance | 订单查询、导出、个人中心 |
 | 只读访客 | guest | 个人中心 |
@@ -332,6 +336,7 @@ profile:view                    个人中心
 | notifications | 站内通知 | `user_id -> users.id` |
 | login_logs | 登录日志 | `user_id -> users.id`（可为空） |
 | operation_logs | 操作审计日志 | `operator_user_id -> users.id`（可为空） |
+| error_logs | API 异常日志（供智能助手只读诊断） | `user_id -> users.id`（可为空） |
 
 不需要创建 `departments` 表。用户表中的 `department` 是普通字符串字段，前端提供的可选值固定为：
 
@@ -537,16 +542,43 @@ CREATE TABLE operation_logs (
   duration         INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '耗时，毫秒',
   status           ENUM('success', 'failed') NOT NULL DEFAULT 'success',
   message          VARCHAR(255) NOT NULL DEFAULT '',
+  trace_id         VARCHAR(64) NULL COMMENT '前后端链路追踪 ID',
+  error_stack      TEXT NULL COMMENT '失败操作的异常堆栈，供智能诊断使用',
   created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_operation_logs_operator (operator),
   KEY idx_operation_logs_module (module),
   KEY idx_operation_logs_status (status),
+  KEY idx_operation_logs_trace (trace_id),
   KEY idx_operation_logs_created (created_at),
   CONSTRAINT fk_operation_logs_user
     FOREIGN KEY (operator_user_id) REFERENCES users (id)
     ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE = InnoDB COMMENT = '操作审计日志表';
+
+CREATE TABLE error_logs (
+  id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  trace_id      VARCHAR(64) NOT NULL DEFAULT '' COMMENT '请求链路 ID',
+  user_id       INT UNSIGNED NULL,
+  username      VARCHAR(50) NOT NULL DEFAULT '' COMMENT '登录账号，匿名请求可为空',
+  method        VARCHAR(10) NOT NULL,
+  path          VARCHAR(255) NOT NULL,
+  status_code   INT NOT NULL COMMENT 'HTTP 状态码',
+  business_code INT NULL COMMENT '兼容历史响应中的业务 code',
+  message       VARCHAR(255) NOT NULL DEFAULT '',
+  error_stack   TEXT NULL,
+  request_body  TEXT NULL COMMENT '脱敏后的请求体，敏感字段会被抹除',
+  ip            VARCHAR(45) NOT NULL DEFAULT '',
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_error_logs_trace (trace_id),
+  KEY idx_error_logs_user (user_id, created_at),
+  KEY idx_error_logs_path (path),
+  KEY idx_error_logs_created (created_at),
+  CONSTRAINT fk_error_logs_user
+    FOREIGN KEY (user_id) REFERENCES users (id)
+    ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE = InnoDB COMMENT = 'API 异常日志表，供智能助手只读诊断';
 ```
 
 ---
@@ -601,7 +633,8 @@ INSERT INTO permissions (id, parent_id, code, title, sort) VALUES
   (1,  NULL, 'system',     '系统管理', 1),
   (8,  NULL, 'business',   '业务管理', 2),
   (14, NULL, 'monitor',    '系统监控', 3),
-  (17, NULL, 'profile:view', '个人中心', 4);
+  (17, NULL, 'profile:view', '个人中心', 4),
+  (18, NULL, 'agent',      '智能助手', 5);
 
 INSERT INTO permissions (id, parent_id, code, title, sort) VALUES
   (2,  1,  'system:user:list',       '用户管理', 1),
@@ -613,7 +646,8 @@ INSERT INTO permissions (id, parent_id, code, title, sort) VALUES
   (12, 8,  'business:order:delete',  '删除订单', 4),
   (13, 8,  'business:order:export',  '导出订单', 5),
   (15, 14, 'monitor:log:list',       '日志查看', 1),
-  (16, 14, 'monitor:log:export',     '导出日志', 2);
+  (16, 14, 'monitor:log:export',     '导出日志', 2),
+  (19, 18, 'agent:use',              '智能助手', 1);
 
 INSERT INTO permissions (id, parent_id, code, title, sort) VALUES
   (3, 2, 'system:user:add',    '新增用户', 1),
@@ -628,11 +662,11 @@ INSERT INTO permissions (id, parent_id, code, title, sort) VALUES
 INSERT INTO role_permissions (role_id, permission_id) VALUES
   (1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (1, 7),
   (1, 9), (1, 10), (1, 11), (1, 12), (1, 13),
-  (1, 15), (1, 16), (1, 17);
+  (1, 15), (1, 16), (1, 17), (1, 19);
 
--- 运营管理员：订单全部权限 + 日志查看 + 个人中心
+-- 运营管理员：订单全部权限 + 日志查看 + 智能助手 + 个人中心
 INSERT INTO role_permissions (role_id, permission_id) VALUES
-  (2, 9), (2, 10), (2, 11), (2, 12), (2, 13), (2, 15), (2, 17);
+  (2, 9), (2, 10), (2, 11), (2, 12), (2, 13), (2, 15), (2, 17), (2, 19);
 
 -- 客服主管：用户查询 + 个人中心
 INSERT INTO role_permissions (role_id, permission_id) VALUES
@@ -656,7 +690,8 @@ INSERT INTO menus
 VALUES
   (1, NULL, '系统管理', 'System', '/system', 'setting', 'directory', '', 1, 'active'),
   (2, NULL, '业务管理', 'Business', '/business', 'shopping', 'directory', '', 2, 'active'),
-  (3, NULL, '系统监控', 'Monitor', '/monitor', 'monitor', 'directory', '', 3, 'active');
+  (3, NULL, '系统监控', 'Monitor', '/monitor', 'monitor', 'directory', '', 3, 'active'),
+  (4, NULL, '智能助手', 'Agent', '/agent', 'robot', 'menu', 'agent:use', 4, 'active');
 
 -- 再插入子菜单
 INSERT INTO menus
@@ -925,6 +960,7 @@ interface LoginResult {
 | 通知 | GET | `/api/notifications` | 登录 |
 | 通知 | PUT | `/api/notifications/read-all` | 登录 |
 | 用户 | GET | `/api/system/users` | `system:user:list` |
+| 用户 | GET | `/api/system/users/:id` | `system:user:list` |
 | 用户 | POST | `/api/system/users` | `system:user:add` |
 | 用户 | PUT | `/api/system/users/:id` | `system:user:edit` |
 | 用户 | DELETE | `/api/system/users/:id` | `system:user:delete` |
@@ -941,12 +977,14 @@ interface LoginResult {
 | 菜单 | PUT | `/api/system/menus/:id` | `system:menu:list` |
 | 菜单 | DELETE | `/api/system/menus/:id` | `system:menu:list` |
 | 订单 | GET | `/api/business/orders` | `business:order:list` |
+| 订单 | GET | `/api/business/orders/:id` | `business:order:list` |
 | 订单 | GET | `/api/business/orders/stats` | `business:order:list` |
 | 订单 | POST | `/api/business/orders` | `business:order:add` |
 | 订单 | PUT | `/api/business/orders/:id` | `business:order:edit` |
 | 订单 | DELETE | `/api/business/orders/:id` | `business:order:delete` |
 | 日志 | GET | `/api/monitor/login-logs` | `monitor:log:list` |
 | 日志 | GET | `/api/monitor/operation-logs` | `monitor:log:list` |
+| 日志 | GET | `/api/monitor/error-logs` | `monitor:log:list` |
 
 ---
 
@@ -1899,6 +1937,52 @@ AI 质检增值服务
 
 > 当前前端没有“新增操作日志”的接口，日志由后端自动写入。
 
+#### 8.7.3 GET `/api/monitor/error-logs`
+
+**权限**：`monitor:log:list`
+
+用于智能助手只读诊断 API 异常，不提供新增/删除接口。
+
+**Query 参数**
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| page | number | 否 | 默认 1 |
+| pageSize | number | 否 | 默认 10 |
+| keyword | string | 否 | 模糊匹配 trace_id、路径、消息、账号 |
+| traceId | string | 否 | 精确匹配请求链路 ID |
+| userId | number | 否 | 操作人 ID |
+| statusCode | number | 否 | HTTP 状态码，如 400 / 500 |
+
+**成功响应 `data`**
+
+```json
+{
+  "list": [
+    {
+      "id": 1,
+      "traceId": "22d82d41-80c2-4c17-a8da-c42b77343e5a",
+      "userId": 1,
+      "username": "admin",
+      "method": "POST",
+      "path": "/api/business/orders",
+      "statusCode": 400,
+      "businessCode": 400,
+      "message": "Invalid input: expected string, received undefined",
+      "errorStack": "HttpError: ...",
+      "requestBody": "{\"customer\":\"测试\"}",
+      "ip": "127.0.0.1",
+      "createdAt": "2026-11-27 14:20:18"
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "pageSize": 10
+}
+```
+
+**写入规则**：`errorHandler` 统一写入；`password/token/secret/authorization/cookie` 等敏感字段在请求体中被替换为 `[REDACTED]`。写入失败只打印日志，不影响原始响应。
+
 ---
 
 ## 9. Node 后端关键实现参考
@@ -2257,6 +2341,10 @@ server: {
   port: 5173,
   host: '0.0.0.0',
   proxy: {
+    '/api/agent': {
+      target: 'http://127.0.0.1:8000',
+      changeOrigin: true,
+    },
     '/api': {
       target: 'http://127.0.0.1:3000',
       changeOrigin: true,
@@ -2270,7 +2358,7 @@ server: {
 ### 10.3 联调验收清单
 
 - [ ] `admin / admin123` 可登录，返回 `permissions: ["*:*:*"]`
-- [ ] `operator / operator123` 可登录，仅可访问订单和日志菜单
+- [ ] `operator / operator123` 可登录，仅可访问智能助手、订单和日志菜单
 - [ ] 登录成功后更新 `last_login_at` 并写入登录日志
 - [ ] Token 过期/无效返回 HTTP 401，前端自动跳转登录页
 - [ ] 用户列表分页、关键词、状态、角色、部门筛选正确
@@ -2280,7 +2368,9 @@ server: {
 - [ ] 菜单树和权限树层级、排序正确
 - [ ] 订单新增、编辑、删除、筛选、分页正确
 - [ ] 订单统计与列表数据一致
-- [ ] 登录日志、操作日志可分页查询
+- [ ] 登录日志、操作日志、错误日志可分页查询
+- [ ] 错误日志的 trace_id 与响应头 X-Request-Id 一致
+- [ ] `GET /api/system/users/:id`、`GET /api/business/orders/:id` 可被智能助手调用
 - [ ] 通知列表时间可读，全部已读后 `read=true`
 - [ ] 所有接口返回统一 JSON 信封
 - [ ] 所有 SQL 使用参数化查询，不返回密码哈希
@@ -2303,3 +2393,78 @@ server: {
 - WebSocket 接口
 
 如果后续增加“服务端导出”或“实时通知”，需要先扩展前端 API 层和权限定义，再同步更新本文档。
+
+---
+
+## 12. 智能助手 Agent 服务（FastAPI 扩展）
+
+智能助手是独立部署的 FastAPI 服务，目录为 `agent-service/`，默认端口 `8000`，业务真相仍由 Express 提供。详细启动与工具说明见 [agent-service/README.md](agent-service/README.md)。
+
+### 12.1 调用关系
+
+```text
+浏览器 /api/agent/* -> FastAPI 8000
+  ├── 用 Bearer JWT 调 Express GET /api/auth/profile 校验身份
+  ├── 只读工具 -> Express 业务/日志接口
+  ├── 写操作 -> 先写 agent_pending_actions
+  └── 用户确认 -> FastAPI 调 Express 写接口
+```
+
+FastAPI 不直接写 `orders/roles/role_permissions` 等业务表，避免绕过 Express 校验和权限。
+
+### 12.2 鉴权与权限
+
+- 必须携带登录后的 JWT；FastAPI 调用 `/api/auth/profile` 校验并读取 `permissions`。
+- 账号必须拥有 `agent:use`，否则返回 403。
+- 工具按权限过滤：日志 `monitor:log:list`、订单查询 `business:order:list`、用户 `system:user:list`、角色/权限 `system:role:list`、创建订单 `business:order:add`、代码检索 `agent:use`。
+- 写操作确认时，Express 仍按原接口权限再次校验。
+
+### 12.3 Agent 数据表
+
+由 `agent-service/sql/schema.sql` 在 FastAPI 启动时创建：
+
+| 表 | 用途 |
+| --- | --- |
+| agent_conversations | 会话，按 user_id 隔离 |
+| agent_messages | 用户/助手消息，metadata 保存 traceId/mode |
+| agent_tool_calls | 工具调用参数、结果、耗时、状态 |
+| agent_pending_actions | 创建订单/角色/权限的待确认动作 |
+
+清空 Agent 测试数据：`npm run agent:db:clear`（不删业务表）。
+
+### 12.4 HTTP / SSE 接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/agent/health` | 健康检查，返回 mode |
+| GET | `/api/agent/meta` | 用户、模式、工具、仓库 |
+| GET | `/api/agent/conversations` | 最近会话 |
+| POST | `/api/agent/conversations` | 新建会话 |
+| GET | `/api/agent/conversations/:id` | 会话详情 |
+| DELETE | `/api/agent/conversations/:id` | 删除会话 |
+| POST | `/api/agent/chat` | SSE 对话，body `{conversationId?, message}` |
+| POST | `/api/agent/actions/:id/confirm` | 确认并执行待确认动作 |
+| POST | `/api/agent/actions/:id/cancel` | 取消待确认动作 |
+
+SSE 事件：`session`、`notice`、`thinking`、`tool_start`、`tool_result`、`action_preview`、`delta`、`done`、`error`。
+
+### 12.5 工具清单（15 个）
+
+- 日志：`search_error_logs`、`search_operation_logs`、`search_login_logs`、`diagnose_trace`
+- 业务：`search_orders`、`get_order`、`search_users`、`get_user`、`list_roles`、`get_permissions`
+- 代码：`search_repo_code`、`read_repo_file`
+- 写预览：`preview_create_order`、`preview_create_role`、`preview_set_role_permissions`
+
+### 12.6 代码检索约束
+
+- 只允许 `GITHUB_REPO_URL=https://github.com/QDmqf/chat-admin.git` 的远程快照。
+- 优先从 `codeload.github.com` 下载 tar.gz 缓存到 `agent-service/.cache/chat-admin-repo`；`git clone` 仅兜底。
+- 禁止读取本地工作区源码；返回文件路径、行号、代码片段，代码文件优先于 Markdown。
+
+### 12.7 写操作安全规则
+
+1. 模型只能调用 `preview_*`，不得声称已经创建/修改。
+2. 预览写入 `agent_pending_actions`，状态 `pending`。
+3. 前端展示字段、当前权限/调整后权限、风险说明。
+4. 用户点击确认后 FastAPI 调 Express；成功写 `confirmed` + result，失败写 `failed` + error_message。
+5. 用户取消写 `cancelled`，不产生业务变更。

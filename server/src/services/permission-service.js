@@ -14,7 +14,7 @@ export async function getActionPermissionCodes(codes) {
     `SELECT code
        FROM permissions
       WHERE code IN (${placeholders})
-        AND code NOT IN ('system', 'business', 'monitor')`,
+        AND code NOT IN ('system', 'business', 'monitor', 'agent')`,
     codes,
   )
   return rows.map((row) => row.code)

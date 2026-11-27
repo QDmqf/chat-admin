@@ -1,5 +1,6 @@
 import { ZodError } from 'zod'
 import { HttpError } from '../utils/http-error.js'
+import { writeErrorLog } from '../utils/error-log.js'
 
 export function notFoundHandler(req, res) {
   res.status(404).json({ code: 404, message: '请求的资源不存在', data: null })
@@ -28,5 +29,7 @@ export function errorHandler(error, req, res, next) {
   }
 
   res.locals.errorMessage = message
+  res.locals.errorStack = error?.stack || ''
+  writeErrorLog(req, { statusCode: status, message, error })
   res.status(status).json({ code: status, message, data: null })
 }

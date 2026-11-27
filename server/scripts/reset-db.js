@@ -5,7 +5,7 @@ const connection = await connectDatabase()
 try {
   await connection.query('SET FOREIGN_KEY_CHECKS = 0')
   await connection.query(`
-    DROP TABLE IF EXISTS operation_logs, login_logs, notifications, orders, menus,
+    DROP TABLE IF EXISTS error_logs, operation_logs, login_logs, notifications, orders, menus,
       role_permissions, permissions, users, roles
   `)
   await connection.query('SET FOREIGN_KEY_CHECKS = 1')

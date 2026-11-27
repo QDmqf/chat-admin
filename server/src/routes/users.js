@@ -112,6 +112,17 @@ router.get(
   }),
 )
 
+router.get(
+  '/:id',
+  requirePermission('system:user:list'),
+  asyncHandler(async (req, res) => {
+    const id = parseId(req.params.id, '用户 ID')
+    const user = await getUserRecord(id)
+    if (!user) throw new HttpError(404, '用户不存在')
+    ok(res, toUserRecord(user))
+  }),
+)
+
 router.post(
   '/',
   requirePermission('system:user:add'),

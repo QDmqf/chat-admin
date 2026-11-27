@@ -104,6 +104,19 @@ npm run smoke
 
 该脚本会登录、验证 CRUD、权限、401/403、订单统计、日志等所有核心流程。
 
+## 智能助手支持
+
+`server/` 同时为根目录的 FastAPI Agent 提供业务数据和可观测性支撑：
+
+- 每个请求生成 `X-Request-Id`/`trace_id`，响应头回写 `X-Request-Id`。
+- 失败请求写入 `error_logs`（含 trace_id、方法、路径、状态码、消息、堆栈、脱敏后的请求体）。
+- 操作日志增加 `trace_id` 和失败堆栈，可按 trace_id、用户、关键词过滤。
+- 新增详情接口：`GET /api/system/users/:id`、`GET /api/business/orders/:id`。
+- 新增错误日志接口：`GET /api/monitor/error-logs`（需要 `monitor:log:list`）。
+- 种子数据新增权限 `agent:use` 和顶层菜单 `/agent`，admin 与 operator 默认拥有。
+
+Agent 服务不会直接写业务表：只读查询、写操作预览和确认后的写入都通过本服务的 HTTP API 完成。Agent 的启动和工具说明见 [agent-service/README.md](../agent-service/README.md)。
+
 ## 生产环境说明
 
 - 生产环境需使用反向代理把 `/api` 转发到 Node 服务，或设置前端 `VITE_API_BASE_URL` 为完整后端地址。

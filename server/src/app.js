@@ -1,5 +1,6 @@
 import express from 'express'
 import cors from 'cors'
+import { randomUUID } from 'node:crypto'
 import { config } from './config.js'
 import { pool } from './db.js'
 import authRouter from './routes/auth.js'
@@ -16,6 +17,11 @@ const app = express()
 
 app.set('trust proxy', true)
 app.disable('x-powered-by')
+app.use((req, res, next) => {
+  req.traceId = String(req.headers['x-request-id'] || randomUUID()).slice(0, 64)
+  res.setHeader('X-Request-Id', req.traceId)
+  next()
+})
 app.use(
   cors({
     origin: config.corsOrigins,

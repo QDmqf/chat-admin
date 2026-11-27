@@ -1,6 +1,6 @@
 # ChatAdmin · 智能运营管理台
 
-一个开箱即用的 Vue 3 后台管理系统，面向智能客服 / 客户运营场景。前端使用 **Vue 3 + TypeScript + Vite + Ant Design Vue + Pinia + Less**，并提供基于 **Express 5 + MySQL 8 + JWT** 的可运行后端服务。支持真实接口联调，也保留完整 Mock 模式用于纯前端演示。
+一个开箱即用的 Vue 3 后台管理系统，面向智能客服 / 客户运营场景。前端使用 **Vue 3 + TypeScript + Vite + Ant Design Vue + Pinia + Less**，后端使用 **Express 5 + MySQL 8 + JWT**，并额外提供 **FastAPI + LangChain + DeepSeek** 的智能运维 Agent：对话查询日志、订单、角色权限，或检索 GitHub 仓库代码；写操作先预览、人工确认后才执行。支持真实接口联调，也保留完整 Mock 模式用于纯前端演示。
 
 ![ChatAdmin 订单管理](./docs/preview-orders.png)
 
@@ -11,6 +11,7 @@
 - **Axios 工程化封装**：请求自动注入 Token、统一错误提示、响应数据解包、业务错误处理、超时与网络异常处理。
 - **Pinia 全局状态**：用户信息、登录态、主题设置、侧边栏状态、访问标签页缓存全部由 Pinia 管理。
 - **真实后端**：`server/` 提供 Express + MySQL 服务，包含数据库初始化、JWT 登录、RBAC 权限、订单 CRUD、通知、登录日志和操作审计日志。
+- **智能运维 Agent**：`agent-service/` 提供 FastAPI + LangChain 服务，使用 `ChatOpenAI`/`AgentExecutor` 编排工具调用，支持 SSE 流式对话、按 trace_id 关联错误/操作日志、查询业务数据、GitHub 远程代码检索；创建订单、创建角色、调整权限必须先预览并由用户确认。
 - **Mock 模式**：基于 `axios-mock-adapter`，覆盖全部页面与 CRUD 操作，可通过环境变量切换。
 - **明暗主题**：支持明亮 / 深色模式与 7 种品牌色，设置持久化到 localStorage。
 - **订单全流程管理**：支持订单新增、编辑、详情查看、删除、状态筛选、关键字搜索与数据导出。
@@ -38,13 +39,27 @@ npm run server:db:init
 npm run server:dev
 ```
 
-### 2. 启动前端
+### 2. 启动 Agent 服务（智能助手，可选）
+
+前置条件：Python >= 3.9。未配置 DeepSeek Key 时自动使用本地 mock 规划器，仍会真实调用 Express。
+
+```bash
+python3 -m venv agent-service/.venv
+agent-service/.venv/bin/pip install -r agent-service/requirements.txt
+cp agent-service/.env.example agent-service/.env
+# 如需真实模型，在 agent-service/.env 填入 DEEPSEEK_API_KEY
+npm run agent:start
+```
+
+Agent 默认监听 `http://127.0.0.1:8000`，启动时自动创建 `agent_*` 表。详见 [agent-service/README.md](./agent-service/README.md)。
+
+### 3. 启动前端
 
 ```bash
 npm run dev
 ```
 
-默认访问地址：<http://localhost:5173>。前端通过 Vite 代理将 `/api` 转发到 `http://127.0.0.1:3000`。
+默认访问地址：<http://localhost:5173>。前端通过 Vite 代理将 `/api/agent` 转发到 `http://127.0.0.1:8000`，其余 `/api` 转发到 `http://127.0.0.1:3000`。
 
 ### 纯前端 Mock 模式（可选）
 
@@ -62,14 +77,14 @@ npm run build
 npm run preview
 ```
 
-生产环境需要将 `/api` 反向代理到 Node 服务，或设置完整的 `VITE_API_BASE_URL`。
+生产环境需要将 `/api` 反向代理到 Express，并将 `/api/agent` 代理到 FastAPI，或设置完整的 `VITE_API_BASE_URL`。
 
 ### 演示账号
 
 | 角色 | 账号 | 密码 | 权限说明 |
 | --- | --- | --- | --- |
 | 超级管理员 | `admin` | `admin123` | 全部菜单与操作权限 |
-| 运营管理员 | `operator` | `operator123` | 订单、日志、个人中心 |
+| 运营管理员 | `operator` | `operator123` | 订单、日志、智能助手、个人中心 |
 
 登录页内置“演示账号”快捷填充按钮，点击即可填入账号。登录后默认进入订单管理页面。
 
@@ -90,18 +105,27 @@ npm run preview
 | Express 5 | Node.js 后端服务 |
 | MySQL 8.4 | 业务数据库 |
 | JWT + bcryptjs | 认证与密码哈希 |
+| FastAPI | Agent 编排、SSE、工具调用 |
+| aiomysql | Agent 会话与待确认动作存储 |
+| LangChain + ChatOpenAI | 工具调用 Agent 编排（DeepSeek 兼容，可 mock） |
 | Less | 样式预处理 |
 
 ## 📁 目录结构
 
 ```text
 chat-admin
-├── server/                     # Express + MySQL 后端
+├── server/                     # Express + MySQL 业务后端
 │   ├── src/                    # 路由、中间件、服务、工具
 │   ├── sql/                    # schema.sql / seed.sql
 │   ├── scripts/                # 初始化、重置、冒烟测试
 │   ├── docker-compose.yml      # MySQL 8.4
 │   └── README.md               # 后端启动说明
+├── agent-service/              # FastAPI 智能运维 Agent
+│   ├── app/                    # 配置、认证、工具、LLM、SSE 编排
+│   ├── sql/schema.sql          # agent_* 四张表
+│   ├── scripts/clear-data.py   # 清空 Agent 会话数据
+│   ├── requirements.txt
+│   └── README.md               # Agent 启动与工具说明
 ├── public/
 ├── src/
 │   ├── api/                    # 接口定义与 Axios 封装
@@ -109,7 +133,8 @@ chat-admin
 │   │   ├── auth.ts
 │   │   ├── system.ts
 │   │   ├── business.ts
-│   │   └── logs.ts
+│   │   ├── logs.ts
+│   │   └── agent.ts            # Agent REST + SSE 客户端
 │   ├── components/             # 通用组件
 │   │   ├── AppLogo.vue
 │   │   ├── MenuIcon.vue
@@ -138,9 +163,9 @@ chat-admin
 │   ├── styles/
 │   │   ├── variables.less
 │   │   └── index.less
-│   ├── types/                  # 业务类型与路由 Meta 扩展
+│   ├── types/                  # 业务类型、Agent 类型与路由 Meta 扩展
 │   ├── utils/                  # 存储、格式化、导出、权限
-│   ├── views/                  # 页面
+│   ├── views/                  # 页面（含 agent/ 智能助手工作台）
 │   ├── App.vue                 # Ant Design Vue 主题配置
 │   └── main.ts
 ├── .env.development
@@ -152,6 +177,7 @@ chat-admin
 ## 🧭 菜单结构
 
 ```text
+智能助手（agent:use）
 系统管理
   ├── 用户管理
   ├── 角色管理
@@ -169,7 +195,7 @@ chat-admin
 1. 登录成功后，Token 与用户信息写入 Pinia + localStorage。
 2. 全局路由守卫校验 Token；无 Token 跳转 `/login?redirect=...`。
 3. 路由通过 `meta.permission` 声明访问所需权限，守卫校验失败跳转 `/403`。
-4. 侧边栏菜单根据权限动态过滤，运营管理员只能看到业务管理、系统监控等授权菜单。
+4. 侧边栏菜单根据权限动态过滤，运营管理员只能看到智能助手、业务管理、系统监控等授权菜单。
 5. 操作按钮使用 `v-permission="'system:user:add'"`，无权限时自动移除。
 6. 任何接口返回 `401`，Axios 响应拦截器清理登录态并跳转登录页。
 7. 退出登录后清空 Pinia 状态、Token、标签页缓存。
@@ -195,13 +221,42 @@ const list = await getUsersApi({ page: 1, pageSize: 10 })
 当前默认链路：
 
 ```text
-Vue (5173) -> Vite /api proxy -> Express (3000) -> MySQL (3306)
+Vue (5173)
+  ├── /api/*        -> Vite proxy -> Express (3000) -> MySQL (3306)
+  └── /api/agent/*  -> Vite proxy -> FastAPI (8000)
+                                      ├── 校验 JWT / 调用 Express 业务接口
+                                      ├── LangChain AgentExecutor（配置 Key 时）
+                                      │     └── ChatOpenAI -> DeepSeek
+                                      └── GitHub 远程快照（只读代码）
 ```
 
 - 后端启动与数据库说明：[server/README.md](./server/README.md)
-- 完整数据库设计、30 个接口契约：[BACKEND_API.md](./BACKEND_API.md)
+- Agent 启动、工具与安全边界：[agent-service/README.md](./agent-service/README.md)
+- 完整数据库设计、接口入参出参与 Node 实现参考：[BACKEND_API.md](./BACKEND_API.md)
 - 首次启动后端后执行 `npm run server:db:init`
-- 需要重置演示数据时执行 `npm run server:db:reset`（会删除全部数据）
+- 需要重置业务演示数据时执行 `npm run server:db:reset`（会删除全部业务数据）
+- 需要清空 Agent 会话数据时执行 `npm run agent:db:clear`（不影响业务表）
+
+## 🤖 智能助手
+
+智能助手入口位于侧边栏顶部，路由 `/agent`，要求 `agent:use` 权限。它把日志、订单、角色权限和远程代码作为证据，先查询再回答。
+
+![智能助手](./docs/preview-agent.png)
+
+- **诊断**：按关键词查错误日志、操作日志、登录失败日志；给一个 trace_id，联合错误日志与操作日志定位一次请求。
+- **业务查询**：订单列表/详情、用户、角色与权限；工具按当前账号权限动态过滤，不会绕过 Express RBAC。
+- **代码检索**：只读取 GitHub 仓库 `QDmqf/chat-admin` 的远程快照，返回文件路径和行号；不读取本地工作区。
+- **写操作预览**：创建订单、创建角色、调整角色权限先生成待确认卡片；只有点击「确认执行」才会由 FastAPI 调用 Express 落库，取消不会产生变更。
+- **流式交互**：POST SSE 返回 `session / thinking / tool_start / tool_result / action_preview / delta / done` 事件，支持停止生成、会话历史和工具轨迹。
+- **无 Key 也能演示**：未配置 `DEEPSEEK_API_KEY` 时使用本地 mock 规划器，查询与写预览仍真实调用 Express。
+
+写操作确认卡片：
+
+![智能助手待确认动作](./docs/preview-agent-action.png)
+
+确认后，工具轨迹和动作卡片会同步更新为「已完成 / 已执行」，并展示写库结果：
+
+![智能助手确认执行](./docs/preview-agent-action-confirmed.png)
 
 ## 🎨 主题与样式
 
@@ -228,6 +283,11 @@ npm run server:db:reset  # 重建数据库并恢复种子数据
 # 后端
 npm run server:dev       # Express 开发模式（node --watch）
 npm run server:start     # Express 生产启动
+
+# 智能助手
+npm run agent:dev        # FastAPI 开发模式（--reload）
+npm run agent:start      # FastAPI 生产启动
+npm run agent:db:clear   # 清空 Agent 会话/动作数据
 ```
 
 ## 📝 开发约定
@@ -240,10 +300,13 @@ npm run server:start     # Express 生产启动
 
 © 2026 ChatAdmin · Vue 3 + Ant Design Vue + Vite
 
-## 🧩 后端开发
+## 🧩 后端与 Agent 开发
 
-- 后端源码：[server/](server/)
-- 启动说明：[server/README.md](server/README.md)
+- 业务后端：[server/](server/)
+- 后端启动说明：[server/README.md](server/README.md)
+- Agent 服务：[agent-service/](agent-service/)
+- Agent 启动、工具、权限与安全边界：[agent-service/README.md](agent-service/README.md)
 - 数据库表结构、接口入参出参、权限与 Node 实现参考：[BACKEND_API.md](BACKEND_API.md)
 - 后端冒烟测试：`npm --prefix server run smoke`
+- Agent 健康检查：`curl http://127.0.0.1:8000/api/agent/health`
 

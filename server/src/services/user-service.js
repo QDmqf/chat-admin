@@ -44,7 +44,7 @@ export async function getRoleActionPermissions(roleId) {
        FROM permissions p
        JOIN role_permissions rp ON rp.permission_id = p.id
       WHERE rp.role_id = ?
-        AND p.code NOT IN ('system', 'business', 'monitor')
+        AND p.code NOT IN ('system', 'business', 'monitor', 'agent')
       ORDER BY p.sort ASC, p.id ASC`,
     [roleId],
   )

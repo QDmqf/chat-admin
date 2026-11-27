@@ -8,6 +8,7 @@ import {
   MenuOutlined,
   MessageOutlined,
   MonitorOutlined,
+  RobotOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
   ShoppingOutlined,
@@ -29,6 +30,7 @@ const icons: Record<string, Component> = {
   monitor: MonitorOutlined,
   login: LoginOutlined,
   history: HistoryOutlined,
+  robot: RobotOutlined,
 }
 
 const icon = computed(() => icons[props.name || ''] || AppstoreOutlined)
