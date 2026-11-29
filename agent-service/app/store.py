@@ -1,3 +1,8 @@
+# Agent 数据存取层，只处理会话、消息、工具调用和待确认动作四类记录。
+# 上层传 Python 参数，本文件拼装参数化 SQL；返回前将数据库列名转换成前端字段名。
+# 不会在这里写订单/角色表，这些业务操作必须经由 Express API。
+# 新手阅读配套：docs/agent/python-reading.md 与 backend-walkthrough.md。
+
 import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -15,6 +20,8 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+# 数据存取层统一处理字段命名、日期和 JSON，让 API/前端不依赖 SQL 列名。
+# 数据库一行记录转为 API 会话对象：user_id 不直接返回，时间/计数统一格式。
 def conversation_record(row: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": int(row["id"]),
@@ -26,6 +33,7 @@ def conversation_record(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+# 将 SQL 行转换为消息对象；metadata 从 JSON 还原为字典，缺省为空字典。
 def message_record(row: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": int(row["id"]),
@@ -36,6 +44,8 @@ def message_record(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+# 把动作行转换为前端 AgentAction：action_type→type，error_message→errorMessage。
+# payload 是执行参数，preview 是展示摘要，result 是执行结果，三者不要混用。
 def action_record(row: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": int(row["id"]),
@@ -53,6 +63,7 @@ def action_record(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+# 写入当前用户与标题，然后按新增 ID 读取完整会话；返回值不是只有一个 ID。
 async def create_conversation(user_id: int, title: str = "新的对话") -> Dict[str, Any]:
     result = await db.execute(
         "INSERT INTO agent_conversations (user_id, title) VALUES (%s, %s)",
@@ -63,6 +74,7 @@ async def create_conversation(user_id: int, title: str = "新的对话") -> Dict
     return conversation
 
 
+# 按用户筛选会话，按最近更新时间排序；子查询补齐消息数和最后一条文本。
 async def list_conversations(user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
     rows = await db.fetchall(
         """
@@ -81,6 +93,7 @@ async def list_conversations(user_id: int, limit: int = 50) -> List[Dict[str, An
     return [conversation_record(row) for row in rows]
 
 
+# 所有外部会话 ID 都应先通过 user_id 归属校验，再访问消息等子记录。
 async def get_conversation(conversation_id: int, user_id: int) -> Optional[Dict[str, Any]]:
     row = await db.fetchone(
         "SELECT * FROM agent_conversations WHERE id = %s AND user_id = %s LIMIT 1",
@@ -110,6 +123,7 @@ async def update_conversation_title(conversation_id: int, title: str) -> None:
     )
 
 
+# 仅当标题还是空或默认值时，用消息前 32 个字符生成标题；不会请求模型命名。
 async def ensure_title_from_message(conversation: Dict[str, Any], message: str) -> Dict[str, Any]:
     if conversation["title"] not in ("", "新的对话"):
         return conversation
@@ -120,6 +134,8 @@ async def ensure_title_from_message(conversation: Dict[str, Any], message: str) 
     return conversation
 
 
+# 先 INSERT 消息，再读回新增记录，并更新时间让会话列表排序及时变化。
+# metadata 可以保存 traceId、模式等附加信息，不作为正文显示。
 async def add_message(
     conversation_id: int,
     role: str,
@@ -138,19 +154,35 @@ async def add_message(
     return message_record(row or {})
 
 
-async def list_messages(conversation_id: int, limit: int = 100) -> List[Dict[str, Any]]:
+# recent=True 用于模型：倒序截最近 N 条后反转成时间顺序，包含当前用户消息。
+# recent 默认 False，保留详情接口原有的最早 N 条读取方式；两个用途不要混淆。
+async def list_messages(
+    conversation_id: int,
+    limit: int = 100,
+    *,
+    recent: bool = False,
+) -> List[Dict[str, Any]]:
+    # 模型上下文先倒序取最近 N 条，再恢复时间顺序，确保包含刚落库的当前问题。
+    # 默认仍按正序取数，保持会话详情接口原有的读取范围不变。
+    direction = "DESC" if recent else "ASC"
     rows = await db.fetchall(
-        """
+        f"""
         SELECT * FROM agent_messages
          WHERE conversation_id = %s
-         ORDER BY id ASC
+         ORDER BY id {direction}
          LIMIT %s
         """,
         (conversation_id, limit),
     )
+    # SQL 的 DESC 解决“取哪 N 条”；reverse 解决“按什么顺序送给模型”，两步缺一不可。
+    if recent:
+        rows.reverse()
     return [message_record(row) for row in rows]
 
 
+# 工具审计单独存表；对话详情当前只返回 messages/actions，不返回这些原始记录。
+# 保存工具名称、输入、输出、耗时和追踪 ID，便于定位某一步为什么失败。
+# 它与用户可见的消息是两张表；刷新详情当前不会返回这份工具时间线。
 async def add_tool_call(
     conversation_id: int,
     trace_id: str,
@@ -184,6 +216,8 @@ async def add_tool_call(
     )
 
 
+# 只向待确认动作表写 payload/preview，默认状态由表结构设为 pending。
+# 这里的 INSERT 不是创建订单；会话 ID 和 user_id 用于后续找回和校验归属。
 async def create_action(
     conversation_id: int,
     user_id: int,
@@ -212,6 +246,7 @@ async def create_action(
     return action
 
 
+# 同时按动作 ID 与用户 ID 查询，防止只改 URL 就操作别人的动作。
 async def get_action(action_id: int, user_id: int) -> Optional[Dict[str, Any]]:
     row = await db.fetchone(
         "SELECT * FROM agent_pending_actions WHERE id = %s AND user_id = %s LIMIT 1",
@@ -237,6 +272,9 @@ async def list_actions(
     return [action_record(row) for row in rows]
 
 
+# 状态更新按 ID/用户过滤；确认与取消调用方必须持有同一动作的共享锁。
+# 按 confirmed/failed/其他状态分支写入结果、错误与时间，再读回完整动作。
+# 它自己不获取共享锁；确认与取消流程的调用方必须先持锁。
 async def update_action_status(
     action_id: int,
     user_id: int,
@@ -270,6 +308,7 @@ async def update_action_status(
     return await get_action(action_id, user_id)
 
 
+# SQL 外键级联删除消息、工具记录和动作；已在 Express 执行的业务数据不受影响。
 async def delete_conversation(conversation_id: int, user_id: int) -> bool:
     result = await db.execute(
         "DELETE FROM agent_conversations WHERE id = %s AND user_id = %s",
@@ -278,6 +317,7 @@ async def delete_conversation(conversation_id: int, user_id: int) -> bool:
     return bool(result["rowcount"])
 
 
+# 先验证会话归属，成功后才拼接消息与动作；不存在时返回 None 供路由映射 404。
 async def conversation_detail(conversation_id: int, user_id: int) -> Optional[Dict[str, Any]]:
     conversation = await get_conversation(conversation_id, user_id)
     if not conversation:

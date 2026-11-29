@@ -94,6 +94,7 @@ router.get(
   }),
 )
 
+// Agent 的 create_role 确认走此接口；角色与权限关联在同一数据库事务中保存。
 router.post(
   '/',
   requirePermission('system:role:list'),
@@ -128,6 +129,7 @@ router.post(
   }),
 )
 
+// Agent 的 set_role_permissions 确认走此接口，含义是替换该角色完整权限集合。
 router.put(
   '/:id/permissions',
   requirePermission('system:role:list'),

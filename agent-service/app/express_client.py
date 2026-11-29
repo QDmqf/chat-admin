@@ -1,3 +1,7 @@
+# Python 调用现有 Express 后端的统一入口，类似前端的 API 请求封装。
+# 工具只调用 list_orders 等有业务含义的方法；_request 统一添加 JWT、超时、解包和异常转换。
+# 新手阅读配套：docs/agent/python-reading.md 与 backend-walkthrough.md。
+
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -5,6 +9,8 @@ import httpx
 from .config import settings
 
 
+# 携带上游 HTTP 状态、可读消息和原始详情的异常类型。
+# 工具、鉴权和接口层会在不同位置捕获它，不要把它与 HTTPException 当成同一种对象。
 class UpstreamError(Exception):
     def __init__(self, status: int, message: str, details: Any = None) -> None:
         super().__init__(message)
@@ -27,6 +33,8 @@ class ExpressClient:
     async def close(self) -> None:
         await self._client.aclose()
 
+    # 所有业务请求都经过这里：拼地址 → 携带当前用户 JWT → 等待 HTTP → 解析 JSON。
+    # 网络错误/超时转为 UpstreamError；Express 的 {code,message,data} 在此解包成 data。
     async def _request(
         self,
         method: str,
@@ -37,6 +45,7 @@ class ExpressClient:
         body: Optional[Dict[str, Any]] = None,
         trace_id: str = "",
     ) -> Any:
+        # 始终转发当前用户 JWT，让 Express 再次做 RBAC；trace ID 串起工具和业务日志。
         headers = {"Authorization": f"Bearer {token}"}
         if trace_id:
             headers["X-Request-Id"] = trace_id[:64]
@@ -58,6 +67,7 @@ class ExpressClient:
         except ValueError:
             payload = None
 
+        # Express 常规返回 {code, message, data}；成功时在此解包，工具只处理业务字段。
         code = payload.get("code") if isinstance(payload, dict) else None
         if response.status_code == 401 or code == 401:
             raise UpstreamError(401, "登录状态已失效，请重新登录", payload)
@@ -70,6 +80,7 @@ class ExpressClient:
             return payload["data"]
         return payload
 
+    # 请求 /auth/profile，鉴权依赖使用它验证当前登录态并取得用户权限。
     async def profile(self, token: str, trace_id: str = "") -> Dict[str, Any]:
         data = await self._request("GET", "/auth/profile", token, trace_id=trace_id)
         return data if isinstance(data, dict) else {}
@@ -93,6 +104,8 @@ class ExpressClient:
     async def get_order(self, token: str, order_id: int, trace_id: str = "") -> Dict[str, Any]:
         return await self._request("GET", f"/business/orders/{order_id}", token, trace_id=trace_id)
 
+    # 仅发送 POST 业务请求；字段校验与数据库事务在 Express 的订单路由。
+    # 正常聊天工具不会直接调用此方法，只有人工确认后的动作分发才会调用。
     async def create_order(self, token: str, payload: Dict[str, Any], trace_id: str = "") -> Dict[str, Any]:
         return await self._request(
             "POST", "/business/orders", token, body=payload, trace_id=trace_id
@@ -114,6 +127,7 @@ class ExpressClient:
             "POST", "/system/roles", token, body=payload, trace_id=trace_id
         )
 
+    # 发送 PUT 替换角色完整权限集合；permissions 空列表意味着请求清空权限。
     async def set_role_permissions(
         self, token: str, role_id: int, permissions: List[str], trace_id: str = ""
     ) -> Any:

@@ -1,3 +1,7 @@
+# 真实模型模式的编排实现，只有 effective_llm_mode=deepseek 才会实例化。
+# LangChain 负责模型/工具循环；本文件把框架事件转成项目自己的 SSE，并保存工具记录和答案。
+# 新手阅读配套：docs/agent/python-reading.md 与 backend-walkthrough.md。
+
 """LangChain execution path for the ChatAdmin agent.
 
 The FastAPI sidecar keeps ownership of SSE, conversation persistence, permission
@@ -47,6 +51,9 @@ class LangChainAgent:
         )
         self.tools_factory = tools_factory
 
+    # 真实模型对话入口。先构造提示模板和工具，再消费 AgentExecutor 的异步事件。
+    # on_tool_start/end 对应页面工具进度；on_chain_end 取最终答案，保存后发送 delta/done。
+    # LangChain 原生事件不会原样暴露给前端，必须在这里翻译成项目协议。
     async def stream(
         self,
         principal: AgentPrincipal,
@@ -57,6 +64,7 @@ class LangChainAgent:
         history: List[Dict[str, Any]],
         request: Request,
     ) -> AsyncGenerator[Dict[str, str], None]:
+        # 身份和会话来自服务端，而工具业务参数来自模型；两者不能混在一起让模型自行指定。
         context = ToolContext(principal=principal, conversation_id=conversation_id, trace_id=trace_id)
         tools = (
             self.tools_factory(principal, context)
@@ -64,6 +72,7 @@ class LangChainAgent:
             else self._build_tools(principal, context)
         )
 
+        # chat_history 是已保存的往轮对话；agent_scratchpad 是本轮工具调用的中间过程。
         prompt = ChatPromptTemplate.from_messages(
             [
                 SystemMessage(content=build_system_prompt(principal)),
@@ -73,6 +82,7 @@ class LangChainAgent:
             ]
         )
         agent = create_tool_calling_agent(self.model, tools, prompt)
+        # max_iterations 限制推理/工具迭代次数，不等同于严格限制工具调用总数。
         executor = AgentExecutor(
             agent=agent,
             tools=tools,
@@ -90,6 +100,7 @@ class LangChainAgent:
         last_model_content = ""
 
         try:
+            # 将 LangChain 内部事件映射成与 mock 相同的 SSE 协议，前端无需感知框架差异。
             async for event in executor.astream_events(
                 {"input": message, "chat_history": history_messages},
                 version="v2",
@@ -111,6 +122,7 @@ class LangChainAgent:
 
                 if kind == "on_tool_start":
                     arguments = _normalise_arguments(data.get("input"))
+                    # 用同一个 run_id 将开始/结束配对，元组依次保存工具名、参数、开始时刻。
                     started_at[run_id] = (name, arguments, asyncio.get_event_loop().time())
                     yield _event(
                         "tool_start",
@@ -123,6 +135,7 @@ class LangChainAgent:
                     arguments = started[1] if started else {}
                     duration_ms = int((asyncio.get_event_loop().time() - started[2]) * 1000) if started else 0
                     tool_rounds += 1
+                    # _invoke 返回 JSON 包装；这里解包为页面/审计使用的结果和 success/failed。
                     result, status = _normalise_tool_output(data.get("output"))
                     try:
                         await add_tool_call(
@@ -182,6 +195,7 @@ class LangChainAgent:
             final_content,
             metadata={"traceId": trace_id, "mode": "deepseek", "engine": "langchain", "toolRounds": tool_rounds},
         )
+        # 当前未转发 on_chat_model_stream；完整回复落库后才切片输出。
         for chunk in _chunks(final_content):
             if await request.is_disconnected():
                 break
@@ -199,13 +213,17 @@ class LangChainAgent:
             },
         )
 
+    # 把 TOOLS 提供的工具定义包装成 StructuredTool；每个工具的 coroutine 指向内部 _invoke。
+    # _invoke 统一执行权限校验后的 handler，并将成功或失败序列化给模型阅读。
     def _build_tools(self, principal: AgentPrincipal, context: ToolContext) -> List[StructuredTool]:
         result: List[StructuredTool] = []
+        # 先按权限过滤，再把自定义 Tool 包装成 LangChain 可调用的 StructuredTool。
         for definition in tool_definitions(principal):
             function = definition["function"]
             name = function["name"]
             schema = function.get("parameters") or {"type": "object", "properties": {}}
 
+            # 默认参数绑定当前 name，避免循环闭包导致所有工具都指向最后一个名称。
             async def _invoke(_name: str = name, **kwargs: Any) -> str:
                 try:
                     value = await execute_tool(_name, kwargs, context)
@@ -226,8 +244,11 @@ class LangChainAgent:
         return result
 
 
+# store 已含本轮用户输入，而模板还会单独加入 input，所以只去掉末尾重复用户消息。
+# 其余历史按角色转换为 LangChain 的 HumanMessage/AIMessage，保留先前的相同提问。
 def _history_messages(history: List[Dict[str, Any]], current: str) -> List[Any]:
     items = list(history)
+    # orchestrator 已插入当前用户消息；input 还会再传一次，需从历史中去掉末尾重复项。
     if items and items[-1].get("role") == "user" and str(items[-1].get("content") or "") == current:
         items = items[:-1]
     result: List[Any] = []
@@ -243,6 +264,7 @@ def _history_messages(history: List[Dict[str, Any]], current: str) -> List[Any]:
     return result
 
 
+# 框架输入可能已经是字典，也可能是 JSON 文本；统一转成参数字典。
 def _normalise_arguments(value: Any) -> Dict[str, Any]:
     if isinstance(value, dict):
         return value
@@ -255,6 +277,7 @@ def _normalise_arguments(value: Any) -> Dict[str, Any]:
     return {}
 
 
+# 解开 _invoke 返回的 {ok,result/error}，形成供页面与审计使用的结果和状态。
 def _normalise_tool_output(value: Any) -> Tuple[Any, str]:
     text = value.content if hasattr(value, "content") else value
     if isinstance(text, str):
@@ -270,6 +293,7 @@ def _normalise_tool_output(value: Any) -> Tuple[Any, str]:
     return text, "success"
 
 
+# 兼容模型输出为字符串或内容块列表，把其中可见文本合并为普通字符串。
 def _content_text(value: Any) -> str:
     if isinstance(value, str):
         return value

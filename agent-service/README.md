@@ -1,5 +1,7 @@
 # ChatAdmin Agent Service
 
+新开发者接手智能助手，请先阅读 [智能助手接手指南与导图](../docs/agent/README.md)，其中包含功能、架构、时序、动作状态和数据关系图。 没有 Python 基础时，按[零基础阅读路线](../docs/agent/README.md#没有-python-基础时的阅读路线)学习功能与源码。
+
 ChatAdmin 的智能运维助手服务，技术栈为 **FastAPI + LangChain + aiomysql + DeepSeek/OpenAI 兼容接口**。
 
 它不替代 Express 业务后端：**Express 仍是业务数据的唯一真相**。Agent 通过当前登录用户的 JWT 调用 Express 查询/写入业务数据，自身只负责对话编排、工具调用、待确认动作和远程代码检索。
@@ -117,7 +119,7 @@ error 在失败时出现
 | 写预览 | `preview_create_order` | `business:order:add` |
 | 写预览 | `preview_create_role`、`preview_set_role_permissions` | `system:role:list` |
 
-写工具**只生成 `agent_pending_actions` 预览**，不会直接改业务数据。用户在页面右侧「待确认操作」点击「确认执行」后，FastAPI 才调用 Express 的创建订单、创建角色或更新角色权限接口；取消则只把动作标记为 `cancelled`。
+写工具**只生成 `agent_pending_actions` 预览**，不会直接改业务数据。用户在页面右侧「待确认操作」点击「确认执行」后，FastAPI 才调用 Express 的创建订单、创建角色或更新角色权限接口；取消则只把动作标记为 `cancelled`。确认和取消在同一动作的 MySQL 命名锁内执行，多个 Agent 进程连接同一 MySQL 实例时互斥；竞争请求提示正在处理，已成功的重复确认直接返回现有结果。锁使用独立短连接，无需修改表结构。业务写入和 Agent 状态保存仍是独立事务，进程崩溃或连接丢失时需核对业务结果，不能把此锁视为跨服务的恰好执行一次保证。
 
 ## GitHub-only 代码检索
 

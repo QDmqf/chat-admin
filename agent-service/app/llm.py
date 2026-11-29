@@ -1,3 +1,8 @@
+# 本地 mock 规则规划器及两种模式共用的系统提示词。
+# 这里的 complete 不请求真实模型：用关键词/正则挑工具，拿到工具结果后用规则写摘要。
+# 真实模型调用位于 langchain_agent.py，不能只修改本文件就期待真实模型行为随之变化。
+# 新手阅读配套：docs/agent/python-reading.md 与 backend-walkthrough.md。
+
 import json
 import re
 from dataclasses import dataclass, field
@@ -7,6 +12,7 @@ from .auth import AgentPrincipal
 from .config import settings
 
 
+# 提示词描述助手职责和证据规则；真正的权限与人工确认边界由服务端代码执行。
 SYSTEM_PROMPT = """你是 ChatAdmin 智能运维助手，服务对象是当前登录的管理后台用户：{name}（{username}）。
 
 你的职责：
@@ -25,6 +31,7 @@ SYSTEM_PROMPT = """你是 ChatAdmin 智能运维助手，服务对象是当前�
 """
 
 
+# 规则规划器提出的工具调用：id 用于关联结果，name 对应 TOOLS 键，arguments 是 JSON 文本。
 @dataclass
 class ToolCall:
     id: str
@@ -32,6 +39,8 @@ class ToolCall:
     arguments: str
 
 
+# 规则规划器一轮的结果：可以是直接回答 content，也可以是待执行的 tool_calls。
+# field(default_factory=list) 给每个实例创建独立列表，避免不同请求共用可变默认值。
 @dataclass
 class Completion:
     content: str = ""
@@ -54,12 +63,17 @@ class LLMClient:
     def __init__(self) -> None:
         self.mode = settings.effective_llm_mode
 
+    # 返回一轮规则规划结果。虽然名字叫 complete，当前实现只调用 _mock_complete。
     async def complete(self, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> Completion:
         return self._mock_complete(messages, tools)
 
+    # 先看本轮是否已有 tool 消息，有则按结果摘要；否则从末尾找最新用户问题。
+    # 然后按 if 顺序匹配 trace、创建、代码、日志、订单等关键词；先匹配的分支先返回。
     @staticmethod
     def _mock_complete(messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> Completion:
+        # mock 是关键词/正则规划器，只从可用工具集合选动作，并不调用外部模型。
         allowed = {item["function"]["name"] for item in tools}
+        # 本轮已有工具结果时直接生成规则摘要；不会像真实模型那样自由多步推理。
         tool_messages = [item for item in messages if item.get("role") == "tool"]
         if tool_messages:
             return Completion(content=_mock_summary(tool_messages[-1], messages))
@@ -250,6 +264,7 @@ class LLMClient:
         return Completion(content="\n".join(lines))
 
 
+# 把最后一个工具结果转换为规则化中文摘要/表格；它不具备真实模型的自由推理能力。
 def _mock_summary(tool_message: Dict[str, Any], messages: List[Dict[str, Any]]) -> str:
     raw = str(tool_message.get("content") or "")
     try:
@@ -325,6 +340,9 @@ def _mock_summary(tool_message: Dict[str, Any], messages: List[Dict[str, Any]]) 
     return "已获取工具结果，但当前为本地演示模式，暂不能生成更完整的摘要。请配置 DEEPSEEK_API_KEY 获得完整分析。"
 
 
+# 规则模式依赖明确的中文字段标签；补参时宜重新提供完整请求，不等同模型多轮记忆。
+# 从含“创建订单”等关键词的文本中用正则提取字段。
+# None 表示不是订单创建请求，空字典表示识别到请求但没有提取到字段，这两种情况不同。
 def _parse_create_order(text: str) -> Optional[Dict[str, Any]]:
     if not any(word in text for word in ("创建订单", "新增订单", "下单")):
         return None
@@ -339,6 +357,7 @@ def _parse_create_order(text: str) -> Optional[Dict[str, Any]]:
     return {key: value for key, value in fields.items() if value not in (None, "")} if any(fields.values()) else {}
 
 
+# 提取名称、code、说明和权限码，供规则规划器构造 preview_create_role 参数。
 def _parse_create_role(text: str) -> Dict[str, Any]:
     name = _field(text, r"(?:角色名称|名称)\s*[=:：]?\s*([^\s，,；;]+)")
     code = _field(text, r"(?:角色标识|标识|code)\s*[=:：]?\s*([a-z][a-z0-9_]{2,19})")
@@ -373,5 +392,6 @@ def _code_query(text: str) -> str:
     return " ".join(dict.fromkeys(words)) or "order"
 
 
+# 把当前用户显示名与账号填入提示词模板，两种编排模式都可复用。
 def build_system_prompt(principal: AgentPrincipal) -> str:
     return SYSTEM_PROMPT.format(name=principal.display_name, username=principal.username)

@@ -1,3 +1,8 @@
+# 一轮对话的流程控制层。入口是 AgentService.stream_chat，调用方是 api.chat。
+# 公共部分处理身份对应的会话、保存用户消息、发送 session，随后选择真实模型或 mock 分支。
+# 阅读时沿 yield 查发给前端的事件，沿 await 查数据库、模型或业务接口调用。
+# 新手阅读配套：docs/agent/python-reading.md 与 backend-walkthrough.md。
+
 import asyncio
 import json
 from typing import Any, AsyncGenerator, Dict, List, Set
@@ -18,12 +23,18 @@ class ConversationBusy(Exception):
     pass
 
 
+# 对话总入口：会话归属检查、消息保存、引擎分流和 SSE 生命周期均在此处。
 class AgentService:
+    # 每个进程创建编排器实例。self.llm 保存规则规划器/模式信息，真实模式额外创建 LangChainAgent。
     def __init__(self) -> None:
         self.llm = LLMClient()
         self.langchain = LangChainAgent() if self.llm.mode == "deepseek" else None
+        # 只防止同一 Python 进程内同会话重复生成；多 worker 不共享此集合。
         self.active: Set[int] = set()
 
+    # 输入：当前身份、会话 ID（0 表示新建）、问题文本和 HTTP 请求。
+    # 输出不是一次性的字符串，而是多次 yield 的 {event,data} 字典，交给 SSE 响应发送。
+    # 总流程：校验/建会话 → 保存用户问题 → session → 最近历史 → 引擎分支 → 保存答案 → done。
     async def stream_chat(
         self,
         principal: AgentPrincipal,
@@ -31,6 +42,7 @@ class AgentService:
         message: str,
         request: Request,
     ) -> AsyncGenerator[Dict[str, Any], None]:
+        # 不传 ID 时自动建会话；传入 ID 必须属于当前用户，不能只凭 ID 读取。
         created_here = False
         if conversation_id:
             conversation = await get_conversation(conversation_id, principal.id)
@@ -46,6 +58,7 @@ class AgentService:
             yield _event("error", {"message": "当前会话正在生成回复，请稍后再试"})
             return
 
+        # add/discard 只管理内存集合，不会修改数据库，也不会锁住其他服务进程。
         self.active.add(conversation_id)
         trace_id = request.headers.get("X-Request-Id", "") or str(uuid4())
         try:
@@ -73,7 +86,11 @@ class AgentService:
                     },
                 )
 
-            history = await list_messages(conversation_id, limit=settings.max_history_messages)
+            # 当前 user 消息已落库。真实模型分支会去掉重复输入，mock 分支直接从历史取问题。
+            history = await list_messages(
+                conversation_id, limit=settings.max_history_messages, recent=True
+            )
+            # 真实模型由 LangChain 自己循环调用工具；下方手写循环只服务本地规则规划器。
             if self.langchain is not None:
                 async for event in self.langchain.stream(
                     principal,
@@ -87,6 +104,7 @@ class AgentService:
                     yield event
                 return
 
+            # 下面开始 mock 路径：messages 是本轮规划上下文，不是前端 messages 响应式数组。
             messages: List[Dict[str, Any]] = [
                 {"role": "system", "content": build_system_prompt(principal)}
             ]
@@ -129,12 +147,14 @@ class AgentService:
                     }
                 )
 
+                # 工具逐个执行：参数解析、权限复核、结果持久化，再发进度事件。
                 for call in completion.tool_calls:
                     yield _event("tool_start", {"id": call.id, "name": call.name, "label": _tool_label(call.name)})
                     started = asyncio.get_event_loop().time()
                     status = "success"
                     arguments: Dict[str, Any] = {}
                     try:
+                        # arguments 此时是 JSON 字符串，loads 还原后才可按字典读取。
                         parsed = json.loads(call.arguments or "{}")
                         if not isinstance(parsed, dict):
                             raise ToolError("工具参数必须是 JSON 对象")
@@ -162,6 +182,7 @@ class AgentService:
                         duration_ms,
                     )
                     tool = get_tool(call.name)
+                    # kind=write 仍只生成预览；真正写入只能由独立 confirm API 触发。
                     is_action = (
                         status == "success"
                         and tool is not None
@@ -179,6 +200,7 @@ class AgentService:
                             "summary": _result_summary(result, status),
                         },
                     )
+                    # 将工具原始结果放回本轮上下文，下一次 complete 才知道刚查到了什么。
                     messages.append(
                         {
                             "role": "tool",
@@ -201,6 +223,7 @@ class AgentService:
                 final_content,
                 metadata={"traceId": trace_id, "mode": self.llm.mode, "toolRounds": tool_rounds},
             )
+            # 先保存完整答案，再分片发送；这里是展示分片，不是模型 token 实时流。
             for chunk in _chunks(final_content):
                 if await request.is_disconnected():
                     break
@@ -220,14 +243,18 @@ class AgentService:
             raise
         except Exception as exc:  # noqa: BLE001
             yield _event("error", {"message": f"生成回复失败：{exc}"})
+        # 异常、取消或正常完成都释放进程内标记，避免会话一直显示忙碌。
         finally:
             self.active.discard(conversation_id)
 
 
+# 将 Python 字典转成 JSON 字符串，组成 SSE 库要求的 event/data 结构。
+# ensure_ascii=False 使中文保持可读；default=str 为日期等额外类型提供字符串兜底。
 def _event(event: str, data: Dict[str, Any]) -> Dict[str, str]:
     return {"event": event, "data": json.dumps(data, ensure_ascii=False, default=str)}
 
 
+# 将工具结果序列化并截断到上限，避免规则循环携带过大的上下文。
 def _json_limit(value: Any, limit: int = 18000) -> str:
     text = json.dumps(value, ensure_ascii=False, default=str)
     return text if len(text) <= limit else text[:limit] + "...[truncated]"
@@ -272,6 +299,8 @@ def _result_summary(result: Any, status: str) -> str:
     return "已完成"
 
 
+# 把完整答案拆成显示用的小片段，默认每片约 14 个字符，遇换行优先切开。
+# 只是显示节奏，不表示模型在这一行代码里逐 token 推理。
 def _chunks(text: str, size: int = 14) -> List[str]:
     if not text:
         return [""]

@@ -1,0 +1,38 @@
+# 新增的 Linux systemd 示例；macOS 的 launchd 不能直接使用此文件。
+# 安装前替换 /srv/chat-admin、User、Group；当前文件不会自动启用服务。
+
+[Unit]
+# systemctl status 中显示的服务说明。
+Description=ChatAdmin Python Agent
+# 排在网络就绪目标之后启动，但不代表数据库或 Express 已启动。
+After=network-online.target
+# 启动本服务时一并拉起网络就绪目标。
+Wants=network-online.target
+
+[Service]
+# systemd 直接跟踪 ExecStart 启动的前台进程，不自行 fork 到后台。
+Type=simple
+# 使用服务器上已存在的应用账号和组，需能读取源码、虚拟环境与 Agent .env。
+User=chatadmin
+Group=chatadmin
+# 命令运行时的项目根目录，必须替换成实际部署路径。
+WorkingDirectory=/srv/chat-admin
+# Python 标准输出不额外缓冲，日志及时进入 journal。
+Environment=PYTHONUNBUFFERED=1
+# 使用虚拟环境 Python 运行 Uvicorn；不需要 source activate，也不使用开发 --reload。
+# 单 worker 保留当前聊天进程内 active 集合的防重范围；动作确认另有 MySQL 共享锁。
+# 只监听本机，信任本机 Nginx 的转发头；实际监听端口由 --port 决定。
+ExecStart=/srv/chat-admin/agent-service/.venv/bin/python -m uvicorn app.main:app --app-dir /srv/chat-admin/agent-service --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+# 异常退出后重启；正常退出不按此规则自动重启。
+Restart=on-failure
+# 异常重启前等待三秒，避免立刻反复启动。
+RestartSec=3
+# systemctl stop 时最多等待三十秒，超时后 systemd 按其终止规则处理。
+TimeoutStopSec=30
+# 标准输出与错误都交给 journalctl 查询。
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+# 执行 enable 后，将此服务关联到常见的多用户启动目标。
+WantedBy=multi-user.target

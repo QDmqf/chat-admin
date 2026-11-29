@@ -1,6 +1,7 @@
 -- ChatAdmin Agent sidecar tables.
 -- These tables live in the same MySQL database as the Express business API.
 
+-- 会话归属根记录；删除会话会级联删除下方三张子表，但不会删除业务订单/角色。
 CREATE TABLE IF NOT EXISTS agent_conversations (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id BIGINT UNSIGNED NOT NULL,
@@ -11,6 +12,7 @@ CREATE TABLE IF NOT EXISTS agent_conversations (
   KEY idx_agent_conversations_user_updated (user_id, updated_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 持久化用户/助手文本及 trace 等元信息，不保存模型内部 scratchpad。
 CREATE TABLE IF NOT EXISTS agent_messages (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   conversation_id BIGINT UNSIGNED NOT NULL,
@@ -24,6 +26,7 @@ CREATE TABLE IF NOT EXISTS agent_messages (
     FOREIGN KEY (conversation_id) REFERENCES agent_conversations (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 工具参数、结果、耗时与 trace_id；用于诊断，当前详情接口未返回此表。
 CREATE TABLE IF NOT EXISTS agent_tool_calls (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   conversation_id BIGINT UNSIGNED NOT NULL,
@@ -42,6 +45,7 @@ CREATE TABLE IF NOT EXISTS agent_tool_calls (
     FOREIGN KEY (conversation_id) REFERENCES agent_conversations (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- payload 用于确认执行，preview 用于展示；confirmed 表示 Express 已返回成功。
 CREATE TABLE IF NOT EXISTS agent_pending_actions (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   conversation_id BIGINT UNSIGNED NOT NULL,

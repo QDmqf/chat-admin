@@ -5,6 +5,7 @@ export function audit(module, action) {
   return (req, res, next) => {
     const startedAt = Date.now()
 
+    // 包含 Agent 触发的业务操作；响应完成后异步写审计，不与业务事务一同提交。
     res.on('finish', () => {
       if (!req.user) return
       const success = res.statusCode >= 200 && res.statusCode < 400

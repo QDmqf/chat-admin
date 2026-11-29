@@ -1,3 +1,4 @@
+// 前后端字段契约：Python store 将 SQL snake_case 转换为这里的 camelCase。
 export type AgentMode = 'mock' | 'deepseek'
 
 export interface AgentToolInfo {
@@ -39,6 +40,7 @@ export interface AgentMessage {
 }
 
 export type AgentActionType = 'create_order' | 'create_role' | 'set_role_permissions'
+// 持久化动作状态：confirmed 表示业务接口已成功返回，不是仅点击了确认。
 export type AgentActionStatus = 'pending' | 'confirmed' | 'cancelled' | 'failed'
 
 export interface AgentActionField {
@@ -53,6 +55,7 @@ export interface AgentActionPreview {
   notice?: string
 }
 
+// payload 是确认时使用的业务参数；preview 是给人阅读的摘要；result 是执行结果。
 export interface AgentAction {
   id: number
   conversationId: number
@@ -73,6 +76,7 @@ export interface AgentConversationDetail extends AgentConversation {
   actions: AgentAction[]
 }
 
+// 工具进度是本轮界面状态；pending_confirmation 与数据库动作状态 pending 对应。
 export type AgentToolStatus = 'running' | 'success' | 'failed' | 'pending_confirmation'
 
 export interface AgentToolEvent {

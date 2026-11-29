@@ -1,3 +1,7 @@
+# 远程 GitHub 源码的下载、缓存和检索层。缓存文件来自远程仓库，不是本地开发目录。
+# 先确保快照可用，再进行关键词查找或指定行区间读取；搜索结果提供路径、行号和片段。
+# 新手阅读配套：docs/agent/python-reading.md 与 backend-walkthrough.md。
+
 import asyncio
 import io
 import os
@@ -24,6 +28,7 @@ def _origin_matches(value: str) -> bool:
     return normalize(value) == normalize(settings.github_repo_url)
 
 
+# 只接受仓库内相对路径，拒绝目录穿越及 .git；archive 读文件时还会校验 resolve 后路径。
 def _safe_relative_path(path: str) -> str:
     cleaned = path.strip().lstrip("/")
     pure = PurePosixPath(cleaned)
@@ -63,6 +68,8 @@ class RepoSearch:
             return "archive"
         return ""
 
+    # 异步启动系统 git 子进程，收集标准输出/错误并限制等待时间。
+    # args 是参数列表，不是交给 shell 的任意命令字符串。
     async def _git(
         self,
         args: List[str],
@@ -126,6 +133,9 @@ class RepoSearch:
             if temporary.exists():
                 shutil.rmtree(temporary, ignore_errors=True)
 
+    # 下载到临时目录，逐个提取普通且大小合规的文件，完成后再替换缓存。
+    # 网络下载 tar.gz 到内存，再提取合规普通文件到临时目录，完成后替换缓存。
+    # 这段会写缓存文件，不会修改开发者工作区的业务源码。
     async def _download_archive(self, target: Path) -> None:
         temporary = target.with_name(f"{target.name}.tmp-{int(time.time())}")
         if temporary.exists():
@@ -169,6 +179,9 @@ class RepoSearch:
             if temporary.exists():
                 shutil.rmtree(temporary, ignore_errors=True)
 
+    # 进程内锁合并首次下载/刷新；archive 优先，首次失败才尝试浅克隆。
+    # 所有搜索/读文件前先调用：检查缓存类型与过期时间，必要时下载或刷新。
+    # 实例内 asyncio.Lock 防止同进程重复初始化；首次下载 archive 失败才回退浅克隆。
     async def ensure_repo(self, force: bool = False) -> Dict[str, Any]:
         async with self._lock:
             now = time.time()
@@ -261,6 +274,7 @@ class RepoSearch:
         for _, _, relative, path in files:
             yield relative, path
 
+    # 关键词按 OR 匹配并优先扫描源码；这是文本检索，没有向量索引或 embedding。
     async def _search_archive(self, terms: List[str], limit: int) -> List[Dict[str, Any]]:
         matches: List[Dict[str, Any]] = []
         lowered = [term.lower() for term in terms]
@@ -289,6 +303,8 @@ class RepoSearch:
                         break
         return matches
 
+    # 把用户 query 拆成关键词；先准备远程缓存，再按 archive/git 模式进行 OR 文本匹配。
+    # 返回 matches，每项是路径、行号和片段，repo 字段说明缓存来源。
     async def search_code(self, query: str, limit: int = 8) -> Dict[str, Any]:
         terms = [term for term in re.split(r"\s+", query.strip()) if len(term) >= 2][:6]
         if not terms:
@@ -321,6 +337,9 @@ class RepoSearch:
             matches = await self._search_archive(terms, limit)
         return {"query": query, "matches": matches, "repo": meta}
 
+    # 默认读取 120 行，单次最多 400 行，避免代码结果挤占上下文。
+    # 读取指定仓库相对路径的行区间，默认 120 行，最多 400 行，并返回真实行号。
+    # archive 模式还校验解析后路径仍位于缓存目录中，不能用 ../ 跳到宿主机其他目录。
     async def read_file(self, path: str, start_line: int = 1, end_line: Optional[int] = None) -> Dict[str, Any]:
         clean = _safe_relative_path(path)
         meta = await self.ensure_repo()

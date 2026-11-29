@@ -1,3 +1,7 @@
+# 服务启动入口。Uvicorn 加载本文件的 app，FastAPI 再按 api.py 注册的规则接收请求。
+# 阅读顺序：先看 lifespan 的启动/退出，再看 app.include_router 如何挂载接口。
+# 新手阅读配套：docs/agent/python-reading.md 与 backend-walkthrough.md。
+
 import logging
 from contextlib import asynccontextmanager
 
@@ -16,6 +20,7 @@ logging.basicConfig(
 logger = logging.getLogger("chatadmin.agent")
 
 
+# FastAPI 生命周期：先建连接池/确保 Agent 表存在，退出时关闭数据库和 HTTP 客户端。
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting ChatAdmin agent sidecar on port %s", settings.agent_port)

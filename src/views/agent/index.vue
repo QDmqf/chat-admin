@@ -47,22 +47,27 @@ import type {
 import { formatDateTime } from '@/utils/format'
 import { useUserStore } from '@/stores/user'
 
+// 阅读入口：send → streamAgentChat → handleEvent；写操作走 askConfirm → executeAction。
+// 本页负责界面状态，模型编排在 agent-service，业务写入由 Express 完成。
 defineOptions({ name: 'AgentAssistant' })
 
 const router = useRouter()
 const route = useRoute()
 const userStore = useUserStore()
 
+// 服务信息、历史列表与当前会话分别存放；切换会话时重新读取消息和动作。
 const meta = ref<AgentMeta | null>(null)
 const conversations = ref<AgentConversation[]>([])
 const activeId = ref<number | null>(null)
 const messages = ref<AgentMessage[]>([])
 const actions = ref<AgentAction[]>([])
+// tools 仅保存本轮 SSE 工具进度；历史详情接口不返回工具时间线。
 const tools = ref<AgentToolEvent[]>([])
 const question = ref('')
 const metaLoading = ref(false)
 const conversationsLoading = ref(false)
 const detailLoading = ref(false)
+// sending 防止重复发送/切换；processingActionId 表示正在确认或取消的动作。
 const sending = ref(false)
 const streamStatus = ref('')
 const streamNotice = ref('')
@@ -125,6 +130,7 @@ function messageTime(value?: string): string {
 }
 
 
+// 模型回复是不可信文本。先转义 HTML，再生成本页支持的 Markdown 标签供 v-html 展示。
 function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -148,6 +154,7 @@ function tableCells(line: string): string[] {
   return line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim())
 }
 
+// 轻量渲染器支持代码块、表格、标题、列表和段落，并非完整 Markdown 语法实现。
 function renderMarkdown(value: string): string {
   const lines = value.replace(/\r\n/g, '\n').split('\n')
   const output: string[] = []
@@ -326,6 +333,7 @@ async function loadConversations(): Promise<void> {
   }
 }
 
+// 从数据库重新同步消息 ID 和动作状态，替换流式阶段的临时显示。
 async function refreshActiveConversation(): Promise<void> {
   if (!activeId.value) return
   const detail = await getAgentConversationApi(activeId.value)
@@ -334,6 +342,7 @@ async function refreshActiveConversation(): Promise<void> {
   await scrollToBottom()
 }
 
+// 生成中禁止切换，避免当前 SSE 事件追加到另一段会话。
 async function selectConversation(id: number): Promise<void> {
   if (sending.value) return
   activeId.value = id
@@ -354,6 +363,7 @@ async function selectConversation(id: number): Promise<void> {
   }
 }
 
+// 这里只清空本地选择；首次发送时后端才真正创建会话，不调用新建会话 API。
 function startNew(): void {
   if (sending.value) return
   activeId.value = null
@@ -373,6 +383,7 @@ function usePrompt(prompt: string): void {
   nextTick(() => inputRef.value?.focus?.())
 }
 
+// 乐观展示：使用负数临时 ID；收到 done 后再从服务端详情读取正式记录。
 function appendLocalMessage(role: 'user' | 'assistant', content: string): AgentMessage {
   const item: AgentMessage = {
     id: -Date.now() - (role === 'assistant' ? 1 : 0),
@@ -385,7 +396,9 @@ function appendLocalMessage(role: 'user' | 'assistant', content: string): AgentM
   return item
 }
 
+// SSE 协议到响应式状态的唯一分发入口；事件字段与后端 _event(...) 对应。
 function handleEvent(event: string, data: Record<string, unknown>): void {
+  // session 最先提供服务端分配的会话 ID，后续追问复用该 ID。
   if (event === 'session') {
     const id = Number(data.conversationId || 0)
     if (id) {
@@ -433,6 +446,7 @@ function handleEvent(event: string, data: Record<string, unknown>): void {
     streamStatus.value = status === 'failed' ? '工具有一步没有成功' : '正在整理证据…'
     return
   }
+  // 预览已经保存在 Agent 表中，但此时订单/角色尚未写入；用 toolCallId 关联进度卡。
   if (event === 'action_preview') {
     const action = data.action as AgentAction | undefined
     if (action?.id) {
@@ -448,6 +462,7 @@ function handleEvent(event: string, data: Record<string, unknown>): void {
     }
     return
   }
+  // 追加文本分片；done 再用完整内容覆盖，避免最终展示残缺。
   if (event === 'delta') {
     const assistant = messages.value[messages.value.length - 1]
     if (assistant?.role === 'assistant') {
@@ -473,6 +488,7 @@ function handleEvent(event: string, data: Record<string, unknown>): void {
   }
 }
 
+// 一轮对话：防重入 → 本地消息占位 → POST SSE → 清理 → 完成后读取持久化详情。
 async function send(): Promise<void> {
   const text = question.value.trim()
   if (!text || sending.value) return
@@ -488,6 +504,7 @@ async function send(): Promise<void> {
   await scrollToBottom()
 
   streamController = new AbortController()
+  // 只有 done 才代表完整结束；连接关闭、error 事件或主动停止不等于完成。
   let finished = false
 
   try {
@@ -537,10 +554,12 @@ async function send(): Promise<void> {
   }
 }
 
+// 仅中断浏览器连接；不能回滚已执行工具或删除已保存消息，也不保证服务端工作立即终止。
 function stop(): void {
   streamController?.abort()
 }
 
+// 中文输入法选词时不发送；Shift+Enter 保留换行，Enter 才发送。
 function handleEnter(event: KeyboardEvent): void {
   if (event.isComposing || event.shiftKey) return
   event.preventDefault()
@@ -563,6 +582,7 @@ function removeConversation(conversation: AgentConversation): void {
   })
 }
 
+// 人工确认是正式业务写入的入口，模型生成预览不能绕过此步骤。
 function askConfirm(action: AgentAction): void {
   Modal.confirm({
     title: '确认执行这个操作？',
@@ -575,6 +595,7 @@ function askConfirm(action: AgentAction): void {
   })
 }
 
+// 确认/取消走普通 HTTP，成功后刷新详情；失败时拦截器提示，页面状态需重新读取。
 async function executeAction(action: AgentAction, mode: 'confirm' | 'cancel'): Promise<void> {
   processingActionId.value = action.id
   try {
@@ -611,6 +632,7 @@ function toolDescription(name: string): string {
   return meta.value?.tools.find((item) => item.name === name)?.description || '工具调用'
 }
 
+// 元信息与会话列表互不依赖，可以并行加载；页面退出时关闭当前流。
 onMounted(async () => {
   await Promise.all([loadMeta(), loadConversations()])
 })
@@ -680,6 +702,7 @@ onBeforeUnmount(() => {
     </section>
 
     <div class="agent-shell">
+      <!-- 左栏：当前账号的历史会话；中栏：消息与输入；右栏：工具与待确认操作。 -->
       <aside class="agent-panel conversation-panel">
         <div class="panel-heading">
           <div>

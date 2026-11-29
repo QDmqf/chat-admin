@@ -1,5 +1,7 @@
 # ChatAdmin · 智能运营管理台
 
+新开发者接手智能助手，请先阅读 [智能助手接手指南与导图](docs/agent/README.md)，其中包含功能、架构、时序、动作状态和数据关系图。 没有 Python 基础时，按[零基础阅读路线](docs/agent/README.md#没有-python-基础时的阅读路线)学习功能与源码。
+
 一个开箱即用的 Vue 3 后台管理系统，面向智能客服 / 客户运营场景。前端使用 **Vue 3 + TypeScript + Vite + Ant Design Vue + Pinia + Less**，后端使用 **Express 5 + MySQL 8 + JWT**，并额外提供 **FastAPI + LangChain + DeepSeek** 的智能运维 Agent：对话查询日志、订单、角色权限，或检索 GitHub 仓库代码；写操作先预览、人工确认后才执行。支持真实接口联调，也保留完整 Mock 模式用于纯前端演示。
 
 ![ChatAdmin 订单管理](./docs/preview-orders.png)
@@ -307,6 +309,7 @@ npm run agent:db:clear   # 清空 Agent 会话/动作数据
 - Agent 服务：[agent-service/](agent-service/)
 - Agent 启动、工具、权限与安全边界：[agent-service/README.md](agent-service/README.md)
 - 数据库表结构、接口入参出参、权限与 Node 实现参考：[BACKEND_API.md](BACKEND_API.md)
+- 当前 Docker（MySQL）配置与全栈容器化蓝图：[docs/DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md)
 - 后端冒烟测试：`npm --prefix server run smoke`
 - Agent 健康检查：`curl http://127.0.0.1:8000/api/agent/health`
 

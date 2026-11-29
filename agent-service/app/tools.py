@@ -1,3 +1,8 @@
+# 助手能力目录及具体处理函数。TOOLS 把名称、用途、参数、所需权限和 Python 函数绑定起来。
+# 模型只能提出调用哪个已注册工具；服务端校验后才执行 handler，不能让模型直接运行任意代码。
+# preview 开头的函数只保存待确认动作，真正写业务在 execute_pending_action。
+# 新手阅读配套：docs/agent/python-reading.md 与 backend-walkthrough.md。
+
 import json
 import re
 from dataclasses import dataclass
@@ -22,6 +27,8 @@ class ToolError(Exception):
     pass
 
 
+# 每次调用携带用户身份、会话及追踪 ID；JWT 只用于请求 Express，不作为模型参数暴露。
+# 将身份、会话 ID 和追踪 ID 打包，省去每个工具单独传三个参数。
 @dataclass
 class ToolContext:
     principal: AgentPrincipal
@@ -32,6 +39,9 @@ class ToolContext:
 Handler = Callable[[Dict[str, Any], ToolContext], Awaitable[Dict[str, Any]]]
 
 
+# 注册项把模型可见描述/参数 schema 与服务端权限、handler 绑定在一起。
+# 一项能力的配置对象。parameters 告诉模型应提供哪些参数；handler 是真正执行的 Python 函数。
+# permission 由服务端检查；kind=write 在本项目表示生成写预览，不代表自动写业务。
 @dataclass
 class Tool:
     name: str
@@ -41,6 +51,7 @@ class Tool:
     handler: Handler
     kind: str = "read"
 
+    # 将内部 Tool 对象转换成模型可识别的 function 定义，只包含名称、描述与参数 schema。
     def definition(self) -> Dict[str, Any]:
         return {
             "type": "function",
@@ -52,6 +63,7 @@ class Tool:
         }
 
 
+# 生成 JSON Schema 参数说明，required 指明必填字段；实际业务约束仍由 handler/Express 校验。
 def _schema(properties: Dict[str, Any], required: Optional[List[str]] = None) -> Dict[str, Any]:
     return {
         "type": "object",
@@ -61,6 +73,7 @@ def _schema(properties: Dict[str, Any], required: Optional[List[str]] = None) ->
     }
 
 
+# 从参数字典取文本，处理缺省/None/空白和长度；required=True 时缺值抛 ToolError。
 def _str_arg(
     args: Dict[str, Any],
     key: str,
@@ -80,6 +93,7 @@ def _str_arg(
     return value[:max_length]
 
 
+# 把 ID 或条数转换成整数，并校验最低值；返回 None 表示可选参数未提供。
 def _int_arg(args: Dict[str, Any], key: str, *, required: bool = False, minimum: int = 1) -> Optional[int]:
     value = args.get(key)
     if value in (None, ""):
@@ -95,6 +109,7 @@ def _int_arg(args: Dict[str, Any], key: str, *, required: bool = False, minimum:
     return number
 
 
+# 将金额文本转成数字，支持逗号和人民币符号，保留两位小数。
 def _float_arg(args: Dict[str, Any], key: str, *, required: bool = False) -> Optional[float]:
     value = args.get(key)
     if value in (None, ""):
@@ -108,6 +123,7 @@ def _float_arg(args: Dict[str, Any], key: str, *, required: bool = False) -> Opt
     return round(number, 2)
 
 
+# 为列表查询补默认条数，并限制最多 20；它不保证 handler 最终一定返回这么多记录。
 def _page_size(args: Dict[str, Any], default: int = 10) -> int:
     value = _int_arg(args, "pageSize", minimum=1) or default
     return min(value, 20)
@@ -117,6 +133,9 @@ def _no_upstream(call: Awaitable[Any]) -> Awaitable[Any]:
     return call
 
 
+# 查询适配层：限制返回数量和堆栈长度，避免把整个日志库放进模型上下文。
+# 输入关键词、traceId、状态码等筛选条件；调用 Express 并精简日志字段及堆栈。
+# 返回 total 和 logs，total 是匹配总数，不是当前展示条数。
 async def search_error_logs(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     params = {
         "keyword": _str_arg(args, "keyword", max_length=120),
@@ -143,6 +162,7 @@ async def search_error_logs(args: Dict[str, Any], ctx: ToolContext) -> Dict[str,
     return {"total": int((data or {}).get("total") or 0), "logs": logs}
 
 
+# 查询业务操作审计，返回操作者、模块、动作、请求路径、结果和追踪标识等证据。
 async def search_operation_logs(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     params = {
         "keyword": _str_arg(args, "keyword", max_length=120),
@@ -172,6 +192,7 @@ async def search_operation_logs(args: Dict[str, Any], ctx: ToolContext) -> Dict[
     return {"total": int((data or {}).get("total") or 0), "logs": logs}
 
 
+# 查询登录行为，能按失败状态筛选；这里不会重新执行登录或修改账号。
 async def search_login_logs(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     params = {
         "keyword": _str_arg(args, "keyword", max_length=120),
@@ -196,6 +217,8 @@ async def search_login_logs(args: Dict[str, Any], ctx: ToolContext) -> Dict[str,
     return {"total": int((data or {}).get("total") or 0), "logs": logs}
 
 
+# args.traceId 是被诊断的链路；ctx.trace_id 是本次查询请求链路，两者用途不同。
+# 使用同一个被诊断 traceId 查错误日志和操作日志，将结果合并为证据对象。
 async def diagnose_trace(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     trace_id = _str_arg(args, "traceId", required=True, max_length=64)
     error_data = await express.error_logs(
@@ -223,6 +246,8 @@ async def diagnose_trace(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, An
     }
 
 
+# 订单等查询复用 Express 的筛选、权限与数据序列化，不直接访问业务表。
+# 将模型参数映射为 Express 查询条件，返回 total 和 orders；不在 Python 里直接执行订单 SQL。
 async def search_orders(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     params = {
         "keyword": _str_arg(args, "keyword", max_length=100),
@@ -236,11 +261,13 @@ async def search_orders(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any
     }
 
 
+# 要求 orderId 为正整数，读取单个订单，返回 {order: 订单对象}。
 async def get_order(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     order_id = _int_arg(args, "orderId", required=True)
     return {"order": await express.get_order(ctx.principal.token, int(order_id), ctx.trace_id)}
 
 
+# 按关键词、状态、角色或部门查用户；数据边界仍取决于 Express 的权限与接口规则。
 async def search_users(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     params = {
         "keyword": _str_arg(args, "keyword", max_length=100),
@@ -256,11 +283,13 @@ async def search_users(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]
     }
 
 
+# 要求 userId 为正整数，读取用户详情；不要把它与当前登录用户 principal.id 混淆。
 async def get_user(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     user_id = _int_arg(args, "userId", required=True)
     return {"user": await express.get_user(ctx.principal.token, int(user_id), ctx.trace_id)}
 
 
+# 查询角色列表并保留名称、code、成员数和权限，供解释或权限预览使用。
 async def list_roles(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     roles = await express.list_roles(ctx.principal.token, ctx.trace_id)
     return {
@@ -279,17 +308,21 @@ async def list_roles(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     }
 
 
+# 读取有效权限树，为角色创建/授权提供可用权限码。
 async def get_permissions(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     tree = await express.permission_tree(ctx.principal.token, ctx.trace_id)
     return {"permissions": tree}
 
 
+# 仓库来源由服务配置固定；搜索实现只读取远程下载的缓存，不检索开发工作区。
+# 校验搜索文本和结果上限后委托 repo_search；本函数不直接遍历开发目录。
 async def search_repo_code(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     query = _str_arg(args, "query", required=True, max_length=200)
     limit = min(_int_arg(args, "limit", minimum=1) or 8, 12)
     return await repo_search.search_code(query, limit=limit)
 
 
+# 校验路径与行号后委托 repo_search.read_file；startLine/endLine 是面向人的 1 起始行号。
 async def read_repo_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     path = _str_arg(args, "path", required=True, max_length=300)
     start_line = _int_arg(args, "startLine", minimum=1) or 1
@@ -297,6 +330,7 @@ async def read_repo_file(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, An
     return await repo_search.read_file(path, start_line=start_line, end_line=end_line)
 
 
+# 递归遍历权限树，把叶子节点的权限码映射为中文标题，便于校验并显示预览。
 async def _permission_titles(token: str, trace_id: str) -> Dict[str, str]:
     tree = await express.permission_tree(token, trace_id)
     titles: Dict[str, str] = {}
@@ -312,6 +346,9 @@ async def _permission_titles(token: str, trace_id: str) -> Dict[str, str]:
     return titles
 
 
+# 写预览第一步：校验字段并存入 Agent 动作表；这里不调用 express.create_order。
+# 从 args 提取并校验客户、手机号、产品、金额与枚举，再组装 payload 和 preview。
+# 调用 create_action 保存 Agent 动作，返回 pending_confirmation；不会调用 Express 创建订单。
 async def preview_create_order(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     customer = _str_arg(args, "customer", required=True, max_length=50)
     phone = _str_arg(args, "phone", required=True, max_length=11)
@@ -331,6 +368,7 @@ async def preview_create_order(args: Dict[str, Any], ctx: ToolContext) -> Dict[s
     if channel not in CHANNELS:
         raise ToolError(f"来源渠道必须是：{'、'.join(CHANNELS)}")
 
+    # 参数已规范化，下面分开组装执行字段 payload 与展示字段 preview。
     payload = {
         "customer": customer,
         "phone": phone,
@@ -340,6 +378,7 @@ async def preview_create_order(args: Dict[str, Any], ctx: ToolContext) -> Dict[s
         "payMethod": pay_method,
         "channel": channel,
     }
+    # 只把动作存入 Agent 表，返回 action.id 供之后的确认 URL 使用。
     action = await create_action(
         ctx.conversation_id,
         ctx.principal.id,
@@ -368,6 +407,9 @@ async def preview_create_order(args: Dict[str, Any], ctx: ToolContext) -> Dict[s
     }
 
 
+# 创建角色预览还需读取现有角色和权限树，检查 code 唯一性与权限标识有效性。
+# 校验角色字段、现有 code 与权限码，再生成角色创建预览。
+# 预览时的唯一性检查不能取代最终 Express/数据库的校验。
 async def preview_create_role(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     name = _str_arg(args, "name", required=True, max_length=50)
     code = _str_arg(args, "code", required=True, max_length=20).lower()
@@ -424,6 +466,9 @@ async def preview_create_role(args: Dict[str, Any], ctx: ToolContext) -> Dict[st
     }
 
 
+# 这是替换完整权限集合，不能理解成增量添加；admin 角色禁止修改。
+# 读取目标角色和权限树，禁止改 admin，将“原权限/新权限”都放进预览。
+# permissions 是最终完整列表，空列表可能请求清空，而不是“维持现有权限”。
 async def preview_set_role_permissions(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     role_id = _int_arg(args, "roleId", required=True)
     permissions = args.get("permissions")
@@ -476,6 +521,7 @@ async def preview_set_role_permissions(args: Dict[str, Any], ctx: ToolContext) -
     }
 
 
+# 只是构造 Tool 对象的简写，注册表调用它时不会执行对应 handler。
 def _tool(
     name: str,
     description: str,
@@ -487,6 +533,7 @@ def _tool(
     return Tool(name, description, parameters, permission, handler, kind)
 
 
+# 工具总注册表。新增工具需同时提供 schema、权限与 handler；kind=write 表示预览工具。
 TOOLS: Dict[str, Tool] = {
     "search_error_logs": _tool(
         "search_error_logs",
@@ -677,6 +724,7 @@ TOOLS: Dict[str, Tool] = {
 }
 
 
+# 第一层过滤：只把用户有权使用的工具交给规划器/模型。
 def tool_definitions(principal: AgentPrincipal) -> List[Dict[str, Any]]:
     return [
         tool.definition()
@@ -696,6 +744,9 @@ def _compact(value: Any, limit: int = 12000) -> str:
     return text
 
 
+# 第二层检查：即使模型伪造/猜中工具名，也必须通过服务端权限校验。
+# 按名称找注册项，复核用户权限和参数类型后 await handler。
+# 模型提出的调用不是可信授权；未知工具、无权限和非法参数都会被拒绝。
 async def execute_tool(name: str, arguments: Dict[str, Any], context: ToolContext) -> Dict[str, Any]:
     tool = TOOLS.get(name)
     if not tool:
@@ -712,6 +763,10 @@ async def execute_tool(name: str, arguments: Dict[str, Any], context: ToolContex
         raise ToolError(f"代码检索失败：{exc}") from exc
 
 
+# 由 actions.confirm_action 在共享锁内调用；重新检查归属、状态和当前权限，执行数据库 payload。
+# 仅由持锁的人工确认流程调用。再次检查归属、pending 和动作类型对应权限。
+# 使用已保存 payload 调 Express；上游失败保存 failed，成功保存 confirmed 和 result。
+# 业务写入与 Agent 状态是两个服务的独立提交，锁不提供跨服务事务。
 async def execute_pending_action(action_id: int, principal: AgentPrincipal, trace_id: str) -> Dict[str, Any]:
     from .store import get_action, update_action_status
 
@@ -731,6 +786,7 @@ async def execute_pending_action(action_id: int, principal: AgentPrincipal, trac
     permission = permissions.get(action_type)
     if not permission or not principal.has(permission):
         raise ToolError(f"没有执行该动作的权限（需要 {permission or '未知权限'}）")
+    # 调用方共享锁覆盖业务写入及动作状态保存；两者仍没有跨服务事务。
     payload = action.get("payload") or {}
     try:
         if action_type == "create_order":

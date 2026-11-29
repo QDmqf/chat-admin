@@ -114,6 +114,7 @@ router.get(
   }),
 )
 
+// 智能助手确认 create_order 与订单页面复用此接口：权限、字段校验和业务事务保持一致。
 router.post(
   '/',
   requirePermission('business:order:add'),

@@ -7,6 +7,7 @@ import type {
   AgentMeta,
 } from '@/types/agent'
 
+// 普通接口复用 Axios 封装：自动携带 JWT，兼容 FastAPI 裸数据和 Express data 包装。
 export function getAgentMetaApi() {
   return http.get<AgentMeta>('/agent/meta')
 }
@@ -15,6 +16,7 @@ export function getAgentConversationsApi() {
   return http.get<AgentConversation[]>('/agent/conversations')
 }
 
+// 当前页面采用首次发送时自动建会话；此接口保留给需要显式创建的调用方。
 export function createAgentConversationApi(title = '新的对话') {
   return http.post<AgentConversation>('/agent/conversations', { title })
 }
@@ -49,6 +51,7 @@ export interface AgentStreamHandlers {
   onEvent: (event: string, data: Record<string, unknown>) => void
 }
 
+// SSE 以空行分隔事件；冒号开头是心跳注释，多行 data 合并后解析 JSON。
 function parseEventBlock(block: string): { event: string; data: Record<string, unknown> } | null {
   let event = 'message'
   const dataLines: string[] = []
@@ -74,6 +77,7 @@ function parseEventBlock(block: string): { event: string; data: Record<string, u
  * EventSource cannot carry an Authorization header, so the chat endpoint is
  * consumed with fetch + ReadableStream and parsed as SSE manually.
  */
+// 使用 POST 携带消息与 JWT；fetch 不经过 Axios 拦截器，所以错误交给页面 send 处理。
 export async function streamAgentChat(
   payload: { conversationId?: number; message: string },
   handlers: AgentStreamHandlers,
@@ -107,6 +111,7 @@ export async function streamAgentChat(
   }
 
   const reader = response.body.getReader()
+  // 流式 UTF-8 解码保留跨网络分片的中文字符；网络 chunk 不等于完整 SSE 事件。
   const decoder = new TextDecoder()
   let buffer = ''
 
@@ -118,6 +123,7 @@ export async function streamAgentChat(
   while (true) {
     const { value, done } = await reader.read()
     if (done) break
+    // 缓存尚未收齐的事件，收到空行后才交给 onEvent，剩余部分留到下一次读取。
     buffer += decoder.decode(value, { stream: true })
     buffer = buffer.replace(/\r\n/g, '\n')
     let cut = buffer.indexOf('\n\n')
@@ -128,6 +134,7 @@ export async function streamAgentChat(
       cut = buffer.indexOf('\n\n')
     }
   }
+  // 刷出解码器剩余字节，并处理连接结束时没有尾部空行的最后一个事件。
   buffer += decoder.decode()
   buffer = buffer.replace(/\r\n/g, '\n').trim()
   if (buffer) consume(buffer)

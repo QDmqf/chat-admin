@@ -13,12 +13,21 @@ coverage
 .tmp
 
 server/.env
+server/.env.*
+!server/.env.example
 server/node_modules
 
 # Python agent sidecar
 agent-service/.env
+agent-service/.env.*
+!agent-service/.env.example
 agent-service/.venv
 agent-service/.cache
 agent-service/.pycache
 __pycache__
 *.pyc
+
+# Docker deployment secrets
+deploy/docker/.env
+deploy/docker/.env.*
+!deploy/docker/.env.example

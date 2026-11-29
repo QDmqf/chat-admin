@@ -23,6 +23,7 @@ export default defineConfig({
     host: '0.0.0.0',
     open: false,
     proxy: {
+      // 助手前缀更具体，必须先匹配到 Python；其余业务 API 交给 Express。
       '/api/agent': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,

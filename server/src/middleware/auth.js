@@ -3,6 +3,7 @@ import { pool } from '../db.js'
 import { config } from '../config.js'
 import { HttpError } from '../utils/http-error.js'
 
+// Agent 转发的也是普通用户 JWT；每次重新读取账号状态，不能借助手绕过停用检查。
 export async function authenticate(req, res, next) {
   const header = req.headers.authorization || ''
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
