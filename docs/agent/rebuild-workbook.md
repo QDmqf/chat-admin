@@ -83,6 +83,9 @@ defineOptions({ name: 'AgentAssistant' })
 ```dotenv
 VITE_USE_MOCK=false
 VITE_API_BASE_URL=/api
+# 练习手册亲自重写本机后端，显式覆盖原项目现在默认的 Docker 入口
+DEV_API_PROXY_TARGET=http://127.0.0.1:3000
+DEV_AGENT_PROXY_TARGET=http://127.0.0.1:8000
 ```
 
 **检查方式：** 目录中有占位页，没有旧的 `src/api/agent.ts`、`src/types/agent.ts` 和整套 Agent Python 实现。原项目的文件保持原样。

@@ -1,0 +1,164 @@
+# 独立全栈环境：不复用旧 server/docker-compose.yml 的容器名和数据卷。
+name: chat-admin-local
+
+# 两个后端和首次初始化任务必须连接同一数据库。
+x-db-environment: &db-environment
+  DB_HOST: mysql
+  DB_PORT: "3306"
+  DB_NAME: ${DB_NAME:-chat_admin}
+  DB_USER: ${DB_USER:-chat_admin}
+  DB_PASSWORD: ${DB_PASSWORD:?请先配置 deploy/docker/.env 的 DB_PASSWORD}
+  TZ: ${TZ:-Asia/Shanghai}
+
+x-server-environment: &server-environment
+  <<: *db-environment
+  NODE_ENV: production
+  PORT: "3000"
+  JWT_SECRET: ${JWT_SECRET:?请先配置 deploy/docker/.env 的 JWT_SECRET}
+  JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-2h}
+  JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+  CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080,http://127.0.0.1:8080}
+
+# server 与 db-init 复用镜像，初始化时才执行 scripts/init-db.js。
+x-server-image: &server-image
+  image: chat-admin-server:local
+  build:
+    context: .
+    dockerfile: deploy/docker/Dockerfile.server
+    args:
+      NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mysql:
+    image: ${MYSQL_IMAGE:-mysql:8.4}
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请先配置 deploy/docker/.env 的 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME:-chat_admin}
+      MYSQL_USER: ${DB_USER:-chat_admin}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?请配置 DB_PASSWORD}
+      TZ: ${TZ:-Asia/Shanghai}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    volumes:
+      - mysql_data:/var/lib/mysql
+    # 使用普通应用账号执行 SELECT，不能只检查 mysqld 进程存在。
+    # $$ 保留变量给容器 shell 读取，避免 Compose 提前替换。
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$${MYSQL_PASSWORD}\" mysql --protocol=TCP -h 127.0.0.1 -u\"$${MYSQL_USER}\" \"$${MYSQL_DATABASE}\" -e 'SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    networks: [app]
+    logging: *logging
+    # 不发布主机 3306，现有开发数据库继续使用自己的主机端口。
+
+  db-init:
+    <<: *server-image
+    init: true
+    restart: "no"
+    environment: *server-environment
+    command: ["node", "scripts/init-db.js"]
+    healthcheck:
+      disable: true
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks: [app]
+    logging: *logging
+
+  server:
+    <<: *server-image
+    init: true
+    restart: unless-stopped
+    environment: *server-environment
+    depends_on:
+      mysql:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+    networks: [app]
+    logging: *logging
+
+  agent:
+    image: chat-admin-agent:local
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.agent
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.11-slim-bookworm}
+    init: true
+    restart: unless-stopped
+    environment:
+      <<: *db-environment
+      AGENT_PORT: "8000"
+      EXPRESS_API_BASE: http://server:3000/api
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-12}
+      LLM_MODE: ${LLM_MODE:-auto}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE:-0.2}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-1400}
+      AGENT_MAX_TOOL_ROUNDS: ${AGENT_MAX_TOOL_ROUNDS:-4}
+      MAX_HISTORY_MESSAGES: ${MAX_HISTORY_MESSAGES:-20}
+      GITHUB_REPO_URL: ${GITHUB_REPO_URL:-https://github.com/QDmqf/chat-admin.git}
+      GITHUB_BRANCH: ${GITHUB_BRANCH:-main}
+      REPO_CACHE_DIR: /var/cache/chat-admin/repo
+      REPO_CACHE_TTL_SECONDS: ${REPO_CACHE_TTL_SECONDS:-300}
+      # 只信任当前受控容器网段中的入口，而不是任何公网来源。
+      FORWARDED_ALLOW_IPS: ${APP_SUBNET:-172.30.240.0/24}
+    volumes:
+      - repo_cache:/var/cache/chat-admin
+    depends_on:
+      mysql:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+    stop_grace_period: 30s
+    networks: [app]
+    logging: *logging
+
+  web:
+    image: chat-admin-frontend:local
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.frontend
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
+        NGINX_IMAGE: ${NGINX_IMAGE:-nginx:1.28-alpine}
+    init: true
+    restart: unless-stopped
+    # 默认仅发布本机入口，3000/8000/3306 均只在容器内部通信。
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+    depends_on:
+      server:
+        condition: service_healthy
+      agent:
+        condition: service_healthy
+    networks: [app]
+    logging: *logging
+
+networks:
+  app:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${APP_SUBNET:-172.30.240.0/24}
+
+# 实际卷名带 Compose 项目前缀，与旧数据库的数据卷隔离。
+volumes:
+  mysql_data:
+  repo_cache:

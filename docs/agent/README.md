@@ -6,6 +6,8 @@
 
 ## 查看部署配置
 
+计划将前端、Express、Python 和 MySQL 全部放入本地 Docker，请先看 [全栈 Docker 实施方案](docker-fullstack-plan.md)，其中列出新增文件、容器地址变化、数据库接入选择和验收步骤。
+
 [Python 服务与 Nginx 配置逐项详解](deployment.md)解释启动命令、环境变量、配置读取和代理，附未启用的 systemd/Nginx 模板；[Docker 文件详解](docker-explained.md)说明当前 MySQL 容器及工作区另一套 PostgreSQL 配置，避免把数据库环境与整套应用部署混淆；[ChatAdmin Docker 部署配置详解](../DOCKER_DEPLOYMENT.md)进一步给出从当前单 MySQL 容器到全栈容器化的完整配置蓝图。
 
 ## 按步骤重新开发
@@ -83,8 +85,9 @@ mock 模式仍然读取真实业务数据、生成真实待确认动作，确认
 flowchart LR
     U[登录用户] --> V[Vue 智能助手页面]
     V -->|普通 HTTP 与 POST SSE| P[Vite 开发代理]
-    P -->|/api/agent| A[FastAPI Agent 8000]
-    P -->|其余 /api| E[Express 3000]
+    P -->|所有 /api| N[Docker Nginx 8080]
+    N -->|/api/agent| A[FastAPI Agent 容器 8000]
+    N -->|其余 /api| E[Express 容器 3000]
     A -->|用户 JWT 和追踪 ID| E
     A --> O[对话编排器]
     O --> M[mock 规则规划器]
@@ -99,7 +102,7 @@ flowchart LR
     E --> BT[(用户 订单 角色 日志等业务表)]
 ```
 
-两组表默认在同一个 MySQL 数据库，但代码职责分开：Agent 不直接修改订单/角色表。Vite 代理只在开发时生效，部署时需为 `/api/agent` 和其余 `/api` 配置相应反向代理，聊天连接需要允许 SSE 并关闭响应缓冲。
+两组表默认在同一个 MySQL 数据库，但代码职责分开：Agent 不直接修改订单/角色表。当前本地开发前端和 Docker 部署前端都使用新栈；DEV_* 代理目标可显式切回本机后端。Vite 代理只在开发时生效，部署时需为 `/api/agent` 和其余 `/api` 配置相应反向代理，聊天连接需要允许 SSE 并关闭响应缓冲。
 
 代码工具在远程缓存中进行关键词检索，没有向量数据库或 embedding 流程；不会自动看到开发者刚修改的本地代码。
 

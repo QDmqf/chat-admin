@@ -2,6 +2,8 @@
 
 本文解释当前项目怎样启动 Python、怎样读取配置，以及部署时怎样让 Nginx 同时提供前端、Python 助手 API 和 Express 业务 API。适合没有 Python 运维经验的开发者。Docker 的数据库职责另见 [Docker 配置详解](docker-explained.md)。
 
+本篇的 /srv、systemd 和同机 Nginx 仍是独立部署方式。新增的本地全栈 Docker 入口见 [Docker 操作说明](../../deploy/docker/README.md)，其配置已落地并通过本机 8080 运行。
+
 ## 先明确哪些配置原来就有
 
 | 文件 | 状态 | 负责什么 |
@@ -17,7 +19,7 @@
 | [Nginx 模板](../../deploy/nginx/chat-admin.conf.example) | 本次新增，未启用 | 生产入口路由、静态文件、SSE 反向代理 |
 | [systemd 模板](../../deploy/systemd/chat-admin-agent.service.example) | 本次新增，未安装 | Linux 上管理 Python 后台进程 |
 
-仓库原本没有 Python Dockerfile、全服务 Compose、Nginx 配置或 systemd 服务文件。`agent:start` 能启动 Python，但不自动解决开机启动、异常重启和反向代理。新增文件是供实际部署参考的模板，没有修改当前机器服务。
+仓库最初没有 Python Dockerfile、全服务 Compose、Nginx 配置或 systemd 服务文件；现在已补充独立部署模板与全栈容器配置。`agent:start` 能启动 Python，但不自动解决开机启动、异常重启和反向代理。新增文件是供实际部署参考的模板，没有修改当前机器服务。
 
 ## 请求到底经过哪里
 

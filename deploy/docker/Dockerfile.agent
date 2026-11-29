@@ -1,0 +1,30 @@
+# 使用 Linux Python 安装依赖，不复制 macOS 的 .venv。
+ARG PYTHON_IMAGE=python:3.11-slim-bookworm
+FROM ${PYTHON_IMAGE}
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    DB_HOST=mysql \
+    EXPRESS_API_BASE=http://server:3000/api \
+    REPO_CACHE_DIR=/var/cache/chat-admin/repo
+WORKDIR /app
+# CA 用于模型/GitHub HTTPS；git 是仓库快照下载失败时的浅克隆兜底。
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates git \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 agent \
+    && useradd --uid 10001 --gid agent --create-home agent \
+    && mkdir -p /var/cache/chat-admin \
+    && chown agent:agent /var/cache/chat-admin
+COPY agent-service/requirements.txt ./requirements.txt
+RUN python -m pip install --no-cache-dir -r requirements.txt
+COPY --chown=agent:agent agent-service/app ./app
+COPY --chown=agent:agent agent-service/sql ./sql
+# 缓存卷以后挂父目录 /var/cache/chat-admin，不能挂会被替换/重命名的 repo 目录。
+USER agent
+EXPOSE 8000
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/agent/health', timeout=3).close()"]
+# 监听所有容器网卡；单 worker 保留当前聊天 active 集合的单进程行为。
+# 单独运行默认仅信任本机；Compose 通过 FORWARDED_ALLOW_IPS 配置受控代理网段。
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--proxy-headers"]

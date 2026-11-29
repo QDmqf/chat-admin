@@ -1,12 +1,13 @@
 # 项目 Docker 文件用途与逐项解释
 
-**当前 ChatAdmin 的 Docker 配置主要负责提供 MySQL 数据库。** 前端、Express 和 Python Agent 仍分别启动。拥有 docker-compose.yml 不代表项目里的所有服务都已经容器化。
+项目现在提供两种启动方式：原 `server/docker-compose.yml` 只运行 MySQL，新增根 `compose.yaml` 运行完整前端、Express、Python 与独立 MySQL。完整部署操作见 [Docker 全栈说明](../../deploy/docker/README.md)；下文主要解释原数据库配置。
 
 ## 先区分工作区的两套数据库配置
 
 | 位置 | 容器 | 用途与关系 |
 | --- | --- | --- |
-| [chat-admin 的 compose](../../server/docker-compose.yml) | MySQL 8.4 | 当前 ChatAdmin 的业务和助手数据来源 |
+| [新增全栈 Compose](../../compose.yaml) | Nginx、Express、Python、MySQL 与初始化任务 | 本机 8080 的独立完整环境 |
+| [原数据库 compose](../../server/docker-compose.yml) | MySQL 8.4 | 当前 ChatAdmin 的业务和助手数据来源 |
 | [工作区根 compose](../../../docker-compose.yml) | PostgreSQL 16、Adminer | 工作区另一套数据库环境，不是当前 ChatAdmin 的 MySQL 链路 |
 | [根目录初始化 SQL](../../../docker/postgres/init/01-init.sql) | 挂载到 PostgreSQL | 建角色、用户、菜单、角色菜单表及演示数据 |
 
@@ -127,6 +128,6 @@ npm run db:down
 
 ## Docker 与 Python 和 Nginx 的关系
 
-目前推荐先按仓库现有分工理解：Docker 运行数据库，systemd/终端运行 Python 和 Express，Nginx 提供网页并分流 API。详见 [Python 与 Nginx 部署说明](deployment.md)。
+原本地开发方式是 Docker 运行数据库、终端运行应用；新增全栈方式将应用和 Nginx 也放入 Docker。两种配置独立，详见 [全栈操作说明](../../deploy/docker/README.md) 和 [同机部署说明](deployment.md)。
 
-若将来需要“一条 compose 启动全部服务”，还要新增 Python/Express/前端镜像构建、服务网络、健康依赖、配置注入和缓存/数据挂载。当前文件没有这些内容，不能把数据库启动命令当作整套部署命令。
+新增 compose.yaml 已包含镜像构建、服务网络、健康依赖、配置注入和缓存/数据挂载。原 npm run db:up 仍只启动旧 MySQL，不等同新的全栈启动命令。

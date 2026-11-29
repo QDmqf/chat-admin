@@ -1,0 +1,25 @@
+# 构建阶段：Node 22 满足当前 Vite 的版本要求，按锁文件安装包括构建工具在内的依赖。
+ARG NODE_IMAGE=node:22-bookworm-slim
+ARG NGINX_IMAGE=nginx:1.28-alpine
+FROM ${NODE_IMAGE} AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+# 精确复制构建输入，避免将后端或本机配置无意打包进前端。
+COPY index.html vite.config.ts tsconfig.json tsconfig.app.json .env.production ./
+COPY public ./public
+COPY src ./src
+# 写在构建阶段的公开参数；后端 JWT/模型 Key 不应传给这里。
+ENV VITE_API_BASE_URL=/api VITE_USE_MOCK=false
+RUN npm run build
+
+# 运行阶段：只保留 Nginx、静态产物和容器代理配置，不启动 Vite。
+FROM ${NGINX_IMAGE} AS runtime
+COPY deploy/docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/dist /usr/share/nginx/html
+EXPOSE 80
+# 入口存活探针不依赖后端，避免把后端短暂失败误判为 Nginx 进程死亡。
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1/healthz || exit 1
+# 使用官方镜像的入口脚本；以前台方式运行，让 Docker 正确管理进程与日志。
+CMD ["nginx", "-g", "daemon off;"]

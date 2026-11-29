@@ -1,0 +1,32 @@
+# 本机依赖/构建产物不能带入 Linux 镜像，镜像内按锁文件重新安装。
+**/node_modules
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.cache
+**/.pycache
+**/.npm-cache
+dist
+dist-ssr
+coverage
+.tmp
+
+# 不把仓库元数据、编辑器状态、日志和本机密钥交给构建器。
+.git
+.agents
+.codex
+.aws
+**/*.pem
+**/*.key
+.idea
+.vscode
+**/.DS_Store
+**/*.log
+**/.env
+**/.env.*
+# 前端构建需要的是公开构建参数；此文件仅含 VITE_*，不是后端密钥。
+!.env.production
+
+# 文档截图和测试不属于这三个运行镜像。
+docs
+agent-service/tests

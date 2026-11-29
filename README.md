@@ -22,46 +22,45 @@
 
 ## 🚀 快速开始
 
-### 1. 启动后端（推荐）
+本地全栈 Docker 已支持前端、Express、Python Agent 和独立 MySQL，通过 `http://localhost:8080` 访问。配置准备、启动与日志命令见 [Docker 部署说明](deploy/docker/README.md)。
 
-前置条件：Node.js >= 20、Docker Desktop 已启动。
+### 1. 启动 Docker 后端（默认）
+
+先按 [Docker 部署说明](deploy/docker/README.md)准备配置并启动新栈。本机镜像与实际配置已准备时，可直接运行：
 
 ```bash
-# 安装前端 + 后端依赖
-npm install
-npm --prefix server install
-
-# 启动 MySQL 8.4
-npm run db:up
-
-# 首次初始化表结构和种子数据
-npm run server:db:init
-
-# 启动 Express 服务（端口 3000）
-npm run server:dev
+docker compose --env-file deploy/docker/.env -f compose.yaml up -d --no-build --pull never --wait --wait-timeout 180
 ```
 
-### 2. 启动 Agent 服务（智能助手，可选）
-
-前置条件：Python >= 3.9。未配置 DeepSeek Key 时自动使用本地 mock 规划器，仍会真实调用 Express。
+### 2. 启动本地前端开发服务
 
 ```bash
-python3 -m venv agent-service/.venv
-agent-service/.venv/bin/pip install -r agent-service/requirements.txt
-cp agent-service/.env.example agent-service/.env
-# 如需真实模型，在 agent-service/.env 填入 DEEPSEEK_API_KEY
-npm run agent:start
-```
-
-Agent 默认监听 `http://127.0.0.1:8000`，启动时自动创建 `agent_*` 表。详见 [agent-service/README.md](./agent-service/README.md)。
-
-### 3. 启动前端
-
-```bash
+npm ci
 npm run dev
 ```
 
-默认访问地址：<http://localhost:5173>。前端通过 Vite 代理将 `/api/agent` 转发到 `http://127.0.0.1:8000`，其余 `/api` 转发到 `http://127.0.0.1:3000`。
+访问 <http://localhost:5173>。本地 Vue 热更新保留，`/api` 和 `/api/agent` 默认代理到新 Docker 入口 `http://127.0.0.1:8080`，再由 Nginx 分发到容器后端。5173 与部署页面 8080 使用同一新库。
+
+```dotenv
+# .env.development：DEV_* 只供 Vite 配置使用
+VITE_API_BASE_URL=/api
+VITE_USE_MOCK=false
+DEV_API_PROXY_TARGET=http://127.0.0.1:8080
+DEV_AGENT_PROXY_TARGET=http://127.0.0.1:8080
+```
+
+只使用部署版前端时访问 <http://localhost:8080>。开发代理只改变请求去向；修改 Node/Python 源码后仍需重新构建对应 Docker 镜像。
+
+### 可选的本机后端调试
+
+需要独立调试宿主机 Express/Python 时，先准备各自依赖与配置，再运行 `npm run server:dev` 和 `npm run agent:dev`。将开发配置显式切回：
+
+```dotenv
+DEV_API_PROXY_TARGET=http://127.0.0.1:3000
+DEV_AGENT_PROXY_TARGET=http://127.0.0.1:8000
+```
+
+改后重启 Vite。旧开发库与新 Docker 库独立；切换后旧令牌可能失效，需重新登录。数据库和 Agent 首次设置见 [server README](server/README.md) 与 [Agent README](agent-service/README.md)。
 
 ### 纯前端 Mock 模式（可选）
 
@@ -223,19 +222,19 @@ const list = await getUsersApi({ page: 1, pageSize: 10 })
 当前默认链路：
 
 ```text
-Vue (5173)
-  ├── /api/*        -> Vite proxy -> Express (3000) -> MySQL (3306)
-  └── /api/agent/*  -> Vite proxy -> FastAPI (8000)
-                                      ├── 校验 JWT / 调用 Express 业务接口
-                                      ├── LangChain AgentExecutor（配置 Key 时）
-                                      │     └── ChatOpenAI -> DeepSeek
-                                      └── GitHub 远程快照（只读代码）
+Vue 开发服务 (5173)
+  └── /api/* → Vite proxy → Docker Nginx (8080)
+                              ├── /api/agent/* → FastAPI Agent (容器 8000)
+                              └── 其他 /api/* → Express (容器 3000)
+                                                  └── 独立 Docker MySQL
 ```
+
+浏览器直接访问 8080 时，使用构建后的前端，也连接同一套后端。Agent 通过当前用户 JWT 调 Express，按配置走 LangChain/DeepSeek 或本地规则，并提供 GitHub 只读代码检索。
 
 - 后端启动与数据库说明：[server/README.md](./server/README.md)
 - Agent 启动、工具与安全边界：[agent-service/README.md](./agent-service/README.md)
 - 完整数据库设计、接口入参出参与 Node 实现参考：[BACKEND_API.md](./BACKEND_API.md)
-- 首次启动后端后执行 `npm run server:db:init`
+- Docker 模式由 db-init 任务自动初始化新库；独立本机模式才执行 `npm run server:db:init`
 - 需要重置业务演示数据时执行 `npm run server:db:reset`（会删除全部业务数据）
 - 需要清空 Agent 会话数据时执行 `npm run agent:db:clear`（不影响业务表）
 
@@ -309,7 +308,7 @@ npm run agent:db:clear   # 清空 Agent 会话/动作数据
 - Agent 服务：[agent-service/](agent-service/)
 - Agent 启动、工具、权限与安全边界：[agent-service/README.md](agent-service/README.md)
 - 数据库表结构、接口入参出参、权限与 Node 实现参考：[BACKEND_API.md](BACKEND_API.md)
-- 当前 Docker（MySQL）配置与全栈容器化蓝图：[docs/DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md)
+- 当前 Docker 全栈配置与运行说明：[deploy/docker/README.md](deploy/docker/README.md)
 - 后端冒烟测试：`npm --prefix server run smoke`
-- Agent 健康检查：`curl http://127.0.0.1:8000/api/agent/health`
+- 当前开发链路的 Agent 健康检查：`curl http://127.0.0.1:5173/api/agent/health`（经 Vite 进入 Docker）
 

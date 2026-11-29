@@ -6,7 +6,13 @@
 
 服务部署的逐项配置见 [Python 与 Nginx 说明](deployment.md)，数据库容器职责见 [Docker 说明](docker-explained.md)。
 
-## 启动与配置
+## 默认开发方式使用 Docker 后端
+
+先启动根 compose.yaml 的完整新栈，再在宿主机执行 `npm run dev`。页面位于 5173，业务与助手请求都代理到 Docker 8080，使用新库。配置在 .env.development 的 DEV_API_PROXY_TARGET / DEV_AGENT_PROXY_TARGET，默认均为 `http://127.0.0.1:8080`；VITE_API_BASE_URL 仍为 `/api`。
+
+修改代理地址后重启 Vite。宿主机的 Node/Python 进程不会因为本地前端启动而自动替代容器后端；需要调试本机后端时，显式将两个目标分别改为 3000 与 8000。切换数据库/JWT 后重新登录。
+
+## 独立本机后端的启动与配置
 
 在项目根目录执行。详细安装前置条件及环境配置见 [Agent README](../../agent-service/README.md) 和 [项目 README](../../README.md)。如果数据库已经有数据，不要重复执行重置命令。
 

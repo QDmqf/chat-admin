@@ -7,15 +7,15 @@ ChatAdmin 的智能运维助手服务，技术栈为 **FastAPI + LangChain + aio
 它不替代 Express 业务后端：**Express 仍是业务数据的唯一真相**。Agent 通过当前登录用户的 JWT 调用 Express 查询/写入业务数据，自身只负责对话编排、工具调用、待确认动作和远程代码检索。
 
 ```text
-Vue 3 (5173)
-  ├── /api/*        -> Vite proxy -> Express (3000) -> MySQL (3306)
-  └── /api/agent/*  -> Vite proxy -> FastAPI (8000)
-                                      ├── 校验 JWT（调用 Express /auth/profile）
-                                      ├── 调用 Express 业务接口
-                                      ├── LangChain AgentExecutor（有 Key 时）
-                                      │     └── ChatOpenAI -> DeepSeek
-                                      └── GitHub 远程仓库快照（只读代码）
+Vue 3 开发服务 (5173)
+  └── /api/* -> Vite proxy -> Docker Nginx (8080)
+                              ├── /api/agent/* -> Agent (容器 8000)
+                              └── 其他 /api/* -> Express (容器 3000)
+                                                  └── 独立 Docker MySQL
+Agent -> 当前用户 JWT 调 Express / LangChain 或规则 / GitHub 远程代码
 ```
+
+默认前端开发已连接 Docker 新栈，启动方式见 [Docker 操作说明](../deploy/docker/README.md)。以下前置条件和安装命令用于独立本机 Agent 调试；如要让前端请求本机后端，将根 .env.development 的 DEV_API_PROXY_TARGET 设为 3000、DEV_AGENT_PROXY_TARGET 设为 8000 的完整 HTTP 地址，再重启 Vite。
 
 ## 前置条件
 
@@ -51,7 +51,7 @@ curl http://127.0.0.1:8000/api/agent/health
 # {"status":"ok","mode":"mock","engine":"mock"}
 ```
 
-前端开发服务器会把 `/api/agent` 代理到 `http://127.0.0.1:8000`，其余 `/api` 代理到 Express。
+前端当前默认将两路请求统一代理到 Docker 8080；上述本机模式需要显式修改两个 DEV_* 代理目标。容器模式的健康检查使用 `http://127.0.0.1:8080/api/agent/health`。
 
 ## 运行模式
 
