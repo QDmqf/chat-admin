@@ -2,7 +2,7 @@
 
 先用 mock 规则模式跑通服务，再接模型。Agent 的 mock 与前端 `axios-mock-adapter` 是两个独立概念：助手仍依赖真实 Express 和 MySQL，fetch 聊天也不会经过 Axios mock。
 
-想亲手重建模块，先按 [二十四步开发手册](rebuild-workbook.md)逐步实现；本页用于现有项目的启动、联调和问题排查。
+想亲手重建模块，先按 [二十四步开发加十二步部署手册](rebuild-workbook.md)逐步实现；本页用于现有项目的启动、联调和问题排查。
 
 服务部署的逐项配置见 [Python 与 Nginx 说明](deployment.md)，数据库容器职责见 [Docker 说明](docker-explained.md)。
 
