@@ -1,4 +1,4 @@
-import type { RouteRecordRaw } from 'vue-router'
+import type { RouteRecordRaw } from 'vue-router';
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -21,6 +21,17 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/agent/index.vue'),
         meta: {
           title: '智能助手',
+          icon: 'robot',
+          keepAlive: true,
+          permission: 'agent:use',
+        },
+      },
+      {
+        path: 'agent-learn',
+        name: 'AgentAssistantLearn',
+        component: () => import('@/views/agent_learn/index.vue'),
+        meta: {
+          title: '智能助手-练习',
           icon: 'robot',
           keepAlive: true,
           permission: 'agent:use',
@@ -167,4 +178,4 @@ export const routes: RouteRecordRaw[] = [
     redirect: '/404',
     meta: { hidden: true },
   },
-]
+];

@@ -17,6 +17,13 @@ server/.env.*
 !server/.env.example
 server/node_modules
 
+agent-service-learn/.env
+agent-service-learn/.env.*
+!agent-service-learn/.env.example
+agent-service-learn/.venv
+agent-service-learn/.cache
+agent-service-learn/.pycache
+
 # Python agent sidecar
 agent-service/.env
 agent-service/.env.*
