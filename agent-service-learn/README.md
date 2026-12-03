@@ -1,4 +1,43 @@
-# ChatAdmin Agent Service
+# ChatAdmin Agent 学习模块
+
+本目录用于在现有管理台内重新实现 Agent。登录和业务 API 继续使用 Docker 8080；练习数据库使用下面的独立环境。
+
+## 当前练习数据库
+
+| 配置 | 值 |
+| --- | --- |
+| 主机地址 | 127.0.0.1 |
+| 主机端口 | 3307（容器内 3306） |
+| 数据库 | chat_admin_agent_learn |
+| 应用账号 | agent_learn |
+| 实际密码 | 本目录私有 .env 中的 DB_PASSWORD，不提交 Git |
+| 数据卷 | chat-admin-agent-learn_mysql_data |
+
+[compose.yaml](compose.yaml) 首次初始化创建数据库与专用账号，并执行 [sql/schema.sql](sql/schema.sql) 创建四张助手表，不创建订单、角色或用户表。已有数据卷再次启动不会重置数据。应用与 root 密码分别随机生成，保存在权限为 0600 的私有 .env；不要用 example 覆盖已有配置。
+
+以下命令都在 chat-admin 项目根目录执行：
+
+```bash
+# 已有 mysql:8.4 镜像时启动；等待 SELECT 1 健康检查通过。
+docker compose --env-file agent-service-learn/.env -f agent-service-learn/compose.yaml up -d --pull never --wait --wait-timeout 180
+# 查看状态和日志。
+docker compose --env-file agent-service-learn/.env -f agent-service-learn/compose.yaml ps
+docker compose --env-file agent-service-learn/.env -f agent-service-learn/compose.yaml logs --tail 50 mysql
+# 使用容器中的应用凭据查看库名和四张表，不输出密码。
+docker compose --env-file agent-service-learn/.env -f agent-service-learn/compose.yaml exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT DATABASE(); SHOW TABLES;"'
+# 停止并移除练习容器和网络，默认保留命名卷；重新 up 可继续使用数据。
+docker compose --env-file agent-service-learn/.env -f agent-service-learn/compose.yaml down
+```
+
+新机器需要先获取 mysql:8.4 镜像，并根据 .env.example 为应用密码与 root 密码准备两个不同的随机值。修改已有 .env 中的密码不会自动修改数据卷里已存在的 MySQL 账号。
+
+Python 的 [config.py](app/config.py) 已改为 db_port 整数字段，并使用练习库名与账号；实际值由私有 .env 读取。数据库已可从宿主机 Python 访问，app/db.py 和启动生命周期仍按[手册第 8 步](../docs/agent/rebuild-workbook.md#第-8-步-连接-mysql-并创建助手表)继续编写。
+
+独立库只隔离助手会话、消息、工具记录和动作预览。后续确认动作若调用现有 Express，仍会真实修改其业务数据库。
+
+## 原实现参考
+
+以下保留的是原 agent-service 的功能和命令说明，用于阅读对照；其中 agent-service 路径、8000 端口和原业务数据库初始化命令不用于上面的练习数据库。当前练习不需要运行 server:db:init。
 
 新开发者接手智能助手，请先阅读 [智能助手接手指南与导图](../docs/agent/README.md)，其中包含功能、架构、时序、动作状态和数据关系图。 没有 Python 基础时，按[零基础阅读路线](../docs/agent/README.md#没有-python-基础时的阅读路线)学习功能与源码。
 
@@ -17,14 +56,14 @@ Agent -> 当前用户 JWT 调 Express / LangChain 或规则 / GitHub 远程代�
 
 默认前端开发已连接 Docker 新栈，启动方式见 [Docker 操作说明](../deploy/docker/README.md)。以下前置条件和安装命令用于独立本机 Agent 调试；如要让前端请求本机后端，将根 .env.development 的 DEV_API_PROXY_TARGET 设为 3000、DEV_AGENT_PROXY_TARGET 设为 8000 的完整 HTTP 地址，再重启 Vite。
 
-## 前置条件
+### 前置条件
 
 - Node.js >= 20、Docker Desktop
 - Python >= 3.9
 - MySQL 8.4（项目根目录 `server/docker-compose.yml` 已提供）
 - 端口 `8000` 可用；Express `3000`、Vite `5173` 已按根 README 启动
 
-## 首次启动
+### 首次启动
 
 ```bash
 # 1. 安装 Python 依赖（在项目根目录执行）
@@ -53,7 +92,7 @@ curl http://127.0.0.1:8000/api/agent/health
 
 前端当前默认将两路请求统一代理到 Docker 8080；上述本机模式需要显式修改两个 DEV_* 代理目标。容器模式的健康检查使用 `http://127.0.0.1:8080/api/agent/health`。
 
-## 运行模式
+### 运行模式
 
 | 模式 | 条件 | 行为 |
 | --- | --- | --- |
@@ -62,7 +101,7 @@ curl http://127.0.0.1:8000/api/agent/health
 
 `LLM_MODE=deepseek` 但没有 Key 时会自动回退到 `mock`，不会让服务启动失败。
 
-### LangChain 编排
+#### LangChain 编排
 
 真实 LLM 模式由 `app/langchain_agent.py` 执行：
 
@@ -81,7 +120,7 @@ curl http://127.0.0.1:8000/api/agent/health
 - GitHub 远程代码检索与文件阅读
 - 创建订单、创建角色、调整角色权限的待确认预览
 
-## 接口
+### 接口
 
 前缀：`/api/agent`。除 `/health` 外均需 `Authorization: Bearer <JWT>`，并要求账号具有 `agent:use` 权限。
 
@@ -105,7 +144,7 @@ session -> notice? -> thinking? -> tool_start -> tool_result
 error 在失败时出现
 ```
 
-## 只读工具与写操作
+### 只读工具与写操作
 
 工具共 15 个，按用户权限动态过滤：
 
@@ -121,7 +160,7 @@ error 在失败时出现
 
 写工具**只生成 `agent_pending_actions` 预览**，不会直接改业务数据。用户在页面右侧「待确认操作」点击「确认执行」后，FastAPI 才调用 Express 的创建订单、创建角色或更新角色权限接口；取消则只把动作标记为 `cancelled`。确认和取消在同一动作的 MySQL 命名锁内执行，多个 Agent 进程连接同一 MySQL 实例时互斥；竞争请求提示正在处理，已成功的重复确认直接返回现有结果。锁使用独立短连接，无需修改表结构。业务写入和 Agent 状态保存仍是独立事务，进程崩溃或连接丢失时需核对业务结果，不能把此锁视为跨服务的恰好执行一次保证。
 
-## GitHub-only 代码检索
+### GitHub-only 代码检索
 
 代码检索只允许远程仓库：
 
@@ -138,7 +177,7 @@ REPO_CACHE_TTL_SECONDS=300
 - 代码文件优先于 Markdown 文档，避免搜索结果被文档淹没。
 - 如果 GitHub 直连超时，可检查 `api.github.com`/`codeload.github.com` 是否可达；服务会自动使用 archive 快照。
 
-## 数据表
+### 数据表
 
 Agent 启动时自动执行 `sql/schema.sql`，创建：
 
@@ -153,7 +192,7 @@ Agent 启动时自动执行 `sql/schema.sql`，创建：
 npm run agent:db:clear
 ```
 
-## 环境变量
+### 环境变量
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -171,7 +210,7 @@ npm run agent:db:clear
 
 真实 `.env` 已被 `.gitignore` 排除，不要提交 Key。
 
-## 常见问题
+### 常见问题
 
 **Agent 返回 401/403**  
 检查是否已登录、JWT 是否过期，以及账号是否拥有 `agent:use`；工具权限不足时，Agent 会明确提示，不会绕过 Express RBAC。
@@ -185,7 +224,7 @@ Express 未启动或 `EXPRESS_API_BASE` 不对。先访问 `http://127.0.0.1:300
 **待确认动作确认后失败**  
 查看动作卡片错误信息和 Express 日志；确认账号仍有对应写权限，且业务字段校验通过。动作失败不会回滚已经成功的 Express 操作，必要时在业务页面修正。
 
-## 验证命令
+### 验证命令
 
 ```bash
 # Python 语法检查

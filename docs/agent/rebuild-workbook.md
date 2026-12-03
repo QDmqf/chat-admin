@@ -31,7 +31,7 @@
 | 助手页面 | src/views/agent/index.vue | src/views/agent_learn/index.vue |
 | 前端 http 请求路径 | /agent/... | /agent-learn/...，baseURL 已有 /api |
 | Express 上游 | 练习本机 3000/api | 复用当前 Docker 登录时为 8080/api |
-| Agent 数据库 | 主线示例为独立 MySQL 3307 中的 chat_admin | 自行选可达 MySQL，建议独立库 chat_admin_agent_learn，详见第 8 步 |
+| Agent 数据库 | 主线示例为独立 MySQL 3307 中的 chat_admin | 当前配置为专用 MySQL 3307 中的 chat_admin_agent_learn，详见第 8 步 |
 
 8800 是练习 Python 入口，8080 是当前 Docker 业务入口，二者不能互换。开发阶段可复用当前 Docker 业务后端；第 25 至 36 步仍以独立部署成果为练习目标。尚未完成的写入功能只使用明确的测试数据，并与当前业务环境区分。
 
@@ -1311,6 +1311,19 @@ CREATE TABLE IF NOT EXISTS agent_conversations (...);
 
 这种安排在现有表结构下可行：四张 Agent 表的外键只引用 agent_conversations，user_id 保存 Express 返回的用户 ID，没有外键依赖业务 users 表。身份校验继续交给 Express，不需要在练习库再注册一份用户。
 
+当前并行练习模块已经提供 [专用数据库 Compose](../../agent-service-learn/compose.yaml) 和 [练习建表 SQL](../../agent-service-learn/sql/schema.sql)。它使用独立 MySQL 容器、独立数据卷和本机 3307，不重启原业务栈。首次启动由 MySQL 镜像创建练习库与专用账号，并执行四张表的 SQL；之后重复启动保留已有数据。
+
+在项目根目录操作：
+
+```bash
+# 使用已有私有配置启动，等待数据库健康。
+docker compose --env-file agent-service-learn/.env -f agent-service-learn/compose.yaml up -d --pull never --wait --wait-timeout 180
+# 查看练习数据库状态。
+docker compose --env-file agent-service-learn/.env -f agent-service-learn/compose.yaml ps
+```
+
+已配置机器上的 `agent-service-learn/.env` 保存实际随机密码，不用再次复制 example 或重新生成密码。其他机器首次使用时，需要先根据 example 准备自己的两个独立秘密。`--pull never` 适合本机已有 mysql:8.4 镜像的情况；新机器需要先获取该镜像。当前建库建表已经由数据库容器完成，练习 app/db.py 与 main.py 生命周期仍可按本步继续实现。
+
 操作顺序如下；这是供你配置时执行的步骤，不会因为阅读或编辑本手册自动创建数据库：
 
 1. 选定练习 Python 可连接的 MySQL 实例。可以复用已有实例的运行环境，但数据库名称要区分。
@@ -1320,16 +1333,17 @@ CREATE TABLE IF NOT EXISTS agent_conversations (...);
 5. 将练习 main.py 接入 lifespan，启动后只在新库创建四张 Agent 表；不执行 Express 的业务初始化脚本。
 6. 写入一条练习会话，确认它只出现在练习库，不出现在原助手库。
 
-下面是“练习 Python 在宿主机运行、选用主机 3306 的 MySQL、复用 Docker 8080 登录”时的配置片段。端口只是这个方案的示例，需以实际可达实例为准；已有 .env 应编辑对应行，不覆盖全部配置：
+下面是当前“练习 Python 在宿主机运行、连接专用 MySQL 主机 3307、复用 Docker 8080 登录”的配置片段；已有 .env 应编辑对应行，不覆盖全部配置：
 
 ```dotenv
 EXPRESS_API_BASE=http://127.0.0.1:8080/api
 DB_HOST=127.0.0.1
-DB_PORT=3306
+DB_PORT=3307
+DB_USER=agent_learn
 DB_NAME=chat_admin_agent_learn
 ```
 
-**8080 是 HTTP 业务入口，3306 是本示例的数据库入口，二者互不替代。** 当前全栈 Compose 的 MySQL 没有发布主机端口，所以宿主机 127.0.0.1:3306 不能视为那套容器数据库。若目标是 Docker 内部的 MySQL，需要另行设计可达连接方式；不要直接把 DB_HOST=mysql 写给宿主机 Python。
+**8080 是 HTTP 业务入口，3307 是当前练习数据库入口，二者互不替代。** 原全栈 Compose 的 MySQL 没有发布主机端口；本次可连接的 3307 来自单独的练习容器。不要直接把 DB_HOST=mysql 写给宿主机 Python。若同时运行第 2 步的完整独立副本，它的示例也占 3307，需要先为其中一套调整映射及连接配置；只重写当前 Agent 模块时，无需额外启动第 2 步那套 MySQL。
 
 独立助手库隔离的是会话、消息、工具记录和预览，不会隔离经 Express 确认执行的订单/角色写入。后续写功能仍需明确使用业务测试环境或测试数据。
 

@@ -1,0 +1,41 @@
+# 仅为并行学习模块提供数据库；业务登录和查询仍访问现有 Docker 8080。
+# 在项目根目录使用 --env-file agent-service-learn/.env 启动。
+name: chat-admin-agent-learn
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请配置练习数据库的 root 密码}
+      MYSQL_DATABASE: ${DB_NAME:-chat_admin_agent_learn}
+      MYSQL_USER: ${DB_USER:-agent_learn}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?请配置练习数据库的应用密码}
+      TZ: Asia/Shanghai
+    # 宿主机 Python 连 3307，容器里的 MySQL 仍监听 3306；不对局域网发布。
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      # 项目名前缀将本卷与原业务数据库区分，替换容器后仍保留练习数据。
+      - mysql_data:/var/lib/mysql
+      # 官方镜像只在数据目录首次初始化时执行，已存在的卷不会重置。
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/001-agent-schema.sql:ro
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    healthcheck:
+      # $$ 把变量留到容器内展开；执行真实 SELECT，而非只检查进程存在。
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$${MYSQL_PASSWORD}\" mysql --protocol=TCP -h 127.0.0.1 -u\"$${MYSQL_USER}\" \"$${MYSQL_DATABASE}\" -e 'SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  mysql_data:

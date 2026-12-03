@@ -13,9 +13,11 @@ class Settings(BaseSettings):
   request_timeout_seconds: float = 12.0
   llm_mode: str = "mock"
   db_host: str = "127.0.0.1"
-  db_post: str = "3307"
-  db_user: str = "chat_admin"
-  db_password: str = "chat_admin_dev_2026"
-  db_name: str = "chat_admin"
+  # 与练习 compose.yaml 的宿主机入口一致；DB_PORT 会由 Settings 转成整数。
+  db_port: int = 3307
+  db_user: str = "agent_learn"
+  # 实际随机密码只放在被 Git 忽略的 .env，不在源码中提供通用密码。
+  db_password: str = ""
+  db_name: str = "chat_admin_agent_learn"
 
 settings = Settings()

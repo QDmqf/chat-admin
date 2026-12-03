@@ -1,6 +1,18 @@
+
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from .routers import api
+from .routers.api import router
+from .db import db
+from .express_client import express
 
-app = FastAPI(title="learn agent")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await db.connect()
+    try:
+        yield
+    finally:
+        await db.close()
+        await express.close()
 
-app.include_router(api.router)
+app = FastAPI(title="Learning Agent", lifespan=lifespan)
+app.include_router(router)
